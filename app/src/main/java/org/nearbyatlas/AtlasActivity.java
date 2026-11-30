@@ -27,6 +27,9 @@ public final class AtlasActivity extends Activity {
     private TextView banner;
     private android.widget.Button headingButton;
     private MapHeading heading;
+    private LivePosition position;
+    private TextView gpsStatus;
+    private android.widget.PopupWindow caption;
     private MapFilters filters;
     private boolean followHeading;
     private boolean resumed;
@@ -39,10 +42,12 @@ public final class AtlasActivity extends Activity {
         MapLibre.getInstance(this);
         downloads = new MapDownloads(this);
         filters = new MapFilters(getPreferences(MODE_PRIVATE));
+        position = new LivePosition(this, this::refreshLocation);
         followHeading = getPreferences(MODE_PRIVATE).getBoolean("followHeading", true);
         heading = new MapHeading(this, bearing -> {
             pendingBearing = bearing;
-            if (map != null && followHeading && !mapTouched) setBearing(bearing);
+            position.heading(bearing);
+            if (map != null && followHeading && !mapTouched) setBearing(position.trueBearing(bearing));
         });
         try {
             pins = new JSONArray(getPreferences(MODE_PRIVATE).getString("pins", "[]"));
@@ -76,6 +81,10 @@ public final class AtlasActivity extends Activity {
         });
         controls.addView(filterButton, new LinearLayout.LayoutParams(0, -2, 1));
         page.addView(controls);
+        gpsStatus = new TextView(this);
+        gpsStatus.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
+        gpsStatus.setOnClickListener(view -> centerOnPosition());
+        page.addView(gpsStatus);
         banner = new TextView(this);
         banner.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
         banner.setText("Hold on the map to save a pin");
@@ -88,7 +97,7 @@ public final class AtlasActivity extends Activity {
                 mapTouched = false;
                 if (followHeading && map != null && Double.isFinite(pendingBearing)) {
                     view.post(() -> {
-                        if (!mapTouched && resumed && followHeading) setBearing(pendingBearing);
+                        if (!mapTouched && resumed && followHeading) setBearing(position.trueBearing(pendingBearing));
                     });
                 }
             }
@@ -123,8 +132,7 @@ public final class AtlasActivity extends Activity {
                     String name = hit.getStringProperty("name");
                     if (name == null) name = hit.getStringProperty("subclass");
                     if (name == null) name = hit.getStringProperty("class");
-                    new AlertDialog.Builder(this).setMessage(name == null ? "Saved point" : name)
-                            .setPositiveButton("Close", null).show();
+                    showCaption(name == null ? "Saved point" : name);
                     return true;
                 });
         });
@@ -133,26 +141,25 @@ public final class AtlasActivity extends Activity {
     private void openMenu() {
         if (map == null) return;
         String[] options = {"Download around my location", "Download around map center",
-                "Saved offline maps", "Online map"};
-        new AlertDialog.Builder(this).setTitle("Map tools").setItems(options, (dialog, index) -> {
+                "Saved offline maps", "Online map", "Center on my position"};
+        GlassPanel.show(this, "Map tools", options, index -> {
             switch (index) {
                 case 0: locate(); break;
                 case 1: chooseRadius(map.getCameraPosition().target); break;
                 case 2: downloads.saved(region -> openOffline(region.getDefinition().getBounds().getCenter())); break;
                 case 3: showMap(false); break;
+                case 4: centerOnPosition(); break;
                 default: break;
             }
-        }).show();
+        });
     }
 
     private void applyHeadingMode() {
         headingButton.setText(followHeading ? "Heading: follows phone" : "Heading: north up");
         if (map == null) return;
         map.getUiSettings().setRotateGesturesEnabled(!followHeading);
-        if (!followHeading) {
-            heading.stop();
-            setBearing(0);
-        } else if (resumed && !heading.start()) {
+        if (!followHeading) setBearing(0);
+        if (resumed && !heading.start() && followHeading) {
             headingButton.setText("Heading: sensor unavailable");
         }
     }
@@ -165,17 +172,65 @@ public final class AtlasActivity extends Activity {
 
     private void showMap(boolean offline) {
         pinSource = null;
+        position.detach();
         MapLibre.setConnected(offline ? Boolean.FALSE : null);
         getPreferences(MODE_PRIVATE).edit().putBoolean("openOffline", offline).apply();
         banner.setText(offline ? "Offline map · Hold to save a pin" : "Online map · Save an area from Map tools");
         map.setStyle(new Style.Builder().fromUri(MapDownloads.STYLE), style -> {
-            filters.install(style);
+            filters.install(style, GlassPanel.dark(this));
             pinSource = new GeoJsonSource("pins");
             style.addSource(pinSource);
             style.addLayer(new CircleLayer("pin-dots", "pins").withProperties(
                     circleRadius(8f), circleColor("#BC462C"), circleStrokeWidth(2f), circleStrokeColor("#FFFFFF")));
             updatePins();
+            position.install(style);
         });
+    }
+
+    private void showCaption(String name) {
+        if (caption != null) caption.dismiss();
+        TextView label = new TextView(this);
+        int p = AtlasLayout.dp(this, 12);
+        label.setPadding(p, p / 2, p, p / 2);
+        label.setText(name);
+        label.setTextColor(GlassPanel.dark(this) ? 0xfff5f3e9 : 0xff213026);
+        label.setBackground(GlassPanel.surface(this, GlassPanel.dark(this) ? 0xd028332a : 0xe8f5f7ed,
+                0x88748470, 16));
+        caption = new android.widget.PopupWindow(label, -2, -2, false);
+        caption.setTouchable(false);
+        caption.showAtLocation(mapView, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL,
+                0, AtlasLayout.dp(this, 96));
+        var bubble = caption;
+        label.postDelayed(bubble::dismiss, 3500);
+    }
+
+    private void refreshLocation() {
+        var fix = position.current();
+        gpsStatus.setText(!position.permitted() ? "Show my position · enable precise location"
+                : fix == null ? "GPS · waiting for a fresh fix"
+                : fix.hasAccuracy() ? "GPS · ±" + Math.round(fix.getAccuracy()) + " m · tap to center"
+                : "GPS · accuracy unavailable · tap to center");
+    }
+
+    private final Runnable gpsTick = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            refreshLocation();
+            if (position.current() == null) position.update();
+            gpsStatus.postDelayed(this, 2000);
+        }
+    };
+
+    private void centerOnPosition() {
+        if (!position.permitted()) {
+            requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION}, 12);
+            return;
+        }
+        var fix = position.current();
+        if (fix != null && map != null) map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLng(
+                new LatLng(fix.getLatitude(), fix.getLongitude())));
+        else Toast.makeText(this, "Waiting for GPS. Check that location is enabled.", Toast.LENGTH_SHORT).show();
     }
 
     private void openOffline(LatLng center) {
@@ -187,8 +242,7 @@ public final class AtlasActivity extends Activity {
     }
 
     private void chooseRadius(LatLng center) {
-        new AlertDialog.Builder(this).setTitle("Walking area · internet required now")
-                .setItems(new String[]{"1 km radius", "2 km radius", "3 km radius"}, (dialog, index) -> {
+        GlassPanel.show(this, "Walking area", new String[]{"1 km radius", "2 km radius", "3 km radius"}, index -> {
                     var network = getSystemService(android.net.ConnectivityManager.class);
                     var capabilities = network.getNetworkCapabilities(network.getActiveNetwork());
                     if (capabilities == null || !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
@@ -197,7 +251,7 @@ public final class AtlasActivity extends Activity {
                     }
                     MapLibre.setConnected(null);
                     downloads.download(center, index + 1, () -> openOffline(center));
-                }).show();
+                });
     }
 
     private void locate() {
@@ -228,6 +282,7 @@ public final class AtlasActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
         if (code == 9 && grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) locate();
+        if (code == 12) { position.start(); refreshLocation(); }
     }
 
     private void addPin(LatLng position) {
@@ -260,10 +315,15 @@ public final class AtlasActivity extends Activity {
         super.onResume();
         mapView.onResume();
         resumed = true;
+        position.start();
+        gpsTick.run();
         applyHeadingMode();
     }
     @Override protected void onPause() {
         resumed = false;
+        gpsStatus.removeCallbacks(gpsTick);
+        position.stop();
+        if (caption != null) caption.dismiss();
         heading.stop();
         mapView.onPause();
         super.onPause();

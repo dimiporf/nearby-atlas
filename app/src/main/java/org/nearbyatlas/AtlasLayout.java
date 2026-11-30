@@ -12,6 +12,7 @@ final class AtlasLayout {
     }
 
     static void inset(Activity activity, LinearLayout view, int spacing) {
+        activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         int pad = dp(activity, spacing);
         view.setPadding(pad, pad, pad, pad);
         if (Build.VERSION.SDK_INT >= 30) view.setOnApplyWindowInsetsListener((target, insets) -> {
@@ -27,7 +28,7 @@ final class AtlasLayout {
         title.setText(label);
         title.setTextSize(25);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
-        title.setTextColor(Color.rgb(216, 207, 154));
+        title.setTextColor(GlassPanel.dark(activity) ? Color.rgb(216, 207, 154) : Color.rgb(39, 61, 39));
         return title;
     }
 }

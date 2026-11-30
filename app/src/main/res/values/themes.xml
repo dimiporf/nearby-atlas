@@ -1,10 +1,9 @@
 <resources>
- <style name="AtlasTheme" parent="android:style/Theme.Material.NoActionBar">
-  <item name="android:windowBackground">#192019</item>
-  <item name="android:colorBackground">#192019</item>
-  <item name="android:colorAccent">#D8CF9A</item>
-  <item name="android:colorButtonNormal">#374336</item>
-  <item name="android:statusBarColor">#192019</item>
-  <item name="android:navigationBarColor">#192019</item>
+ <style name="AtlasTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:windowBackground">#EDF0E7</item>
+  <item name="android:colorAccent">#445E43</item>
+  <item name="android:colorButtonNormal">#DCE5D5</item>
+  <item name="android:windowLightStatusBar">true</item>
+  <item name="android:windowLightNavigationBar">true</item>
  </style>
 </resources>

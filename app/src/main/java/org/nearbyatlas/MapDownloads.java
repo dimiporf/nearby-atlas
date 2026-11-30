@@ -139,8 +139,7 @@ final class MapDownloads {
                             center.getLatitude(), center.getLongitude()));
                 }
                 if (saved.isEmpty()) { notice("No saved maps yet"); return; }
-                new AlertDialog.Builder(screen).setTitle("Saved maps")
-                        .setItems(names.toArray(new String[0]), (dialog, index) -> {
+                GlassPanel.show(screen, "Saved offline maps", names.toArray(new String[0]), index -> {
                             OfflineRegion region = saved.get(index);
                             region.getStatus(new OfflineRegion.OfflineRegionStatusCallback() {
                                 @Override public void onStatus(OfflineRegionStatus status) {
@@ -151,7 +150,7 @@ final class MapDownloads {
                                 }
                                 @Override public void onError(String error) { notice("Could not read saved map"); }
                             });
-                        }).setNegativeButton("Close", null).show();
+                        });
             }
             @Override public void onError(String error) { notice("Could not list saved maps"); }
         });

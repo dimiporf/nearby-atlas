@@ -43,6 +43,11 @@ public final class RadioActivity extends Activity {
         screen.addView(page);
         root.addView(screen, new LinearLayout.LayoutParams(-1, 0, 1));
         status = new TextView(this);
+        status.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        int pad = AtlasLayout.dp(this, 16);
+        status.setPadding(pad, pad, pad, pad);
+        status.setBackground(GlassPanel.surface(this, 0xff202d23, 0xff617458, 18));
+        status.setTextColor(0xffcce4a1);
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
         history = new TextView(this);
@@ -53,6 +58,10 @@ public final class RadioActivity extends Activity {
         message.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
         talk = new Button(this);
         talk.setText("Hold to talk");
+        talk.setMinHeight(AtlasLayout.dp(this, 118));
+        talk.setTextSize(20);
+        talk.setLetterSpacing(0.08f);
+        talk.setTextColor(0xfff5f4e7);
         talk.setOnTouchListener((view, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: startTalk(); return true;
@@ -64,11 +73,11 @@ public final class RadioActivity extends Activity {
         page.addView(status);
         page.addView(button("Find nearby devices", () -> permissions(10)));
         page.addView(devices);
+        page.addView(talk);
+        page.addView(button("Enable microphone", () -> permissions(11)));
         page.addView(history);
         page.addView(message);
         page.addView(button("Send message", this::sendText));
-        page.addView(button("Enable microphone", () -> permissions(11)));
-        page.addView(talk);
         setContentView(root);
         render();
     }
@@ -272,8 +281,11 @@ public final class RadioActivity extends Activity {
     }
 
     private void render() {
-        status.setText((active ? "Nearby active" : "Nearby stopped") + " · " + connected.size() + " connected");
+        status.setText((talking ? "TX · TRANSMITTING" : listening ? "RX · RECEIVING"
+                : active ? "STANDBY · NEARBY" : "STANDBY · RADIO OFF") + "\n" + connected.size() + " connected");
         talk.setText(talking ? "Transmitting…" : listening ? "Receiving…" : "Hold to talk");
+        talk.setBackground(GlassPanel.surface(this, talking ? 0xff883c31 : listening ? 0xff2e5961 : 0xff465b3f,
+                0xff879675, 24));
         devices.removeAllViews();
         peers.forEach((id, name) -> {
             if (!connected.contains(id) && !pending.contains(id)) devices.addView(button("Pair with " + name, () -> {

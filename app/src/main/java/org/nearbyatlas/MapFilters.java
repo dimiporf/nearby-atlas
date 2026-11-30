@@ -28,7 +28,7 @@ final class MapFilters {
 
     MapFilters(SharedPreferences prefs) { this.prefs = prefs; }
 
-    void install(Style style) {
+    void install(Style style, boolean dark) {
         for (var layer : style.getLayers()) {
             String id = layer.getId();
             boolean road = (id.startsWith("road_") || id.startsWith("bridge_") || id.startsWith("tunnel_"))
@@ -36,6 +36,17 @@ final class MapFilters {
             boolean core = id.equals("background") || id.startsWith("highway-") ||
                     id.startsWith("water") || road;
             if (!core) layer.setProperties(visibility(NONE));
+            else if (dark) {
+                if (layer instanceof org.maplibre.android.style.layers.BackgroundLayer)
+                    layer.setProperties(backgroundColor("#202820"));
+                else if (layer instanceof org.maplibre.android.style.layers.FillLayer && id.startsWith("water"))
+                    layer.setProperties(fillColor("#294954"));
+                else if (layer instanceof org.maplibre.android.style.layers.LineLayer)
+                    layer.setProperties(lineColor(id.startsWith("water") ? "#457781"
+                            : id.contains("casing") ? "#333930" : "#9A947A"));
+                else if (layer instanceof SymbolLayer)
+                    layer.setProperties(textColor("#E5DFC8"), textHaloColor("#252B23"));
+            }
         }
         if (style.getSource("openmaptiles") == null) return;
         var dots = new CircleLayer(DOTS, "openmaptiles").withSourceLayer("poi").withProperties(
@@ -46,7 +57,7 @@ final class MapFilters {
         var labels = new SymbolLayer(LABELS, "openmaptiles").withSourceLayer("poi").withProperties(
                 textField(coalesce(get("name"), get("subclass"), get("class"))),
                 textFont(new String[]{"Noto Sans Regular"}), textSize(12f),
-                textColor("#252A24"), textHaloColor("#FFFFFF"), textHaloWidth(1.2f),
+                textColor(dark ? "#F5F0DA" : "#252A24"), textHaloColor(dark ? "#202820" : "#FFFFFF"), textHaloWidth(1.2f),
                 textOffset(new Float[]{0f, 0.7f}), textAnchor(TEXT_ANCHOR_TOP));
         labels.setMinZoom(14);
         style.addLayer(labels);
