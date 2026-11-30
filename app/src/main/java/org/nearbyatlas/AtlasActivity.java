@@ -30,6 +30,8 @@ public final class AtlasActivity extends Activity {
     private MapFilters filters;
     private boolean followHeading;
     private boolean resumed;
+    private boolean mapTouched;
+    private double pendingBearing = Double.NaN;
     private android.os.CancellationSignal locationRequest;
 
     @Override protected void onCreate(Bundle state) {
@@ -39,7 +41,8 @@ public final class AtlasActivity extends Activity {
         filters = new MapFilters(getPreferences(MODE_PRIVATE));
         followHeading = getPreferences(MODE_PRIVATE).getBoolean("followHeading", true);
         heading = new MapHeading(this, bearing -> {
-            if (map != null && followHeading) setBearing(bearing);
+            pendingBearing = bearing;
+            if (map != null && followHeading && !mapTouched) setBearing(bearing);
         });
         try {
             pins = new JSONArray(getPreferences(MODE_PRIVATE).getString("pins", "[]"));
@@ -78,6 +81,19 @@ public final class AtlasActivity extends Activity {
         banner.setText("Hold on the map to save a pin");
         page.addView(banner);
         mapView = new MapView(this);
+        mapView.setOnTouchListener((view, event) -> {
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) mapTouched = true;
+            if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                mapTouched = false;
+                if (followHeading && map != null && Double.isFinite(pendingBearing)) {
+                    view.post(() -> {
+                        if (!mapTouched && resumed && followHeading) setBearing(pendingBearing);
+                    });
+                }
+            }
+            return false;
+        });
         page.addView(mapView, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
         mapView.onCreate(state);
