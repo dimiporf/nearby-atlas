@@ -1,0 +1,95 @@
+{
+  "version": 8,
+  "sources": {
+    "demo": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  13.37,
+                  52.524
+                ],
+                [
+                  13.385,
+                  52.52
+                ],
+                [
+                  13.4,
+                  52.522
+                ],
+                [
+                  13.43,
+                  52.51
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  13.39,
+                  52.54
+                ],
+                [
+                  13.4,
+                  52.522
+                ],
+                [
+                  13.416,
+                  52.5
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "pins": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": []
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e5ece4"
+      }
+    },
+    {
+      "id": "demo-roads",
+      "type": "line",
+      "source": "demo",
+      "paint": {
+        "line-color": "#476273",
+        "line-width": 4
+      }
+    },
+    {
+      "id": "pin-dots",
+      "type": "circle",
+      "source": "pins",
+      "paint": {
+        "circle-radius": 9,
+        "circle-color": "#bc462c",
+        "circle-stroke-width": 2,
+        "circle-stroke-color": "#ffffff"
+      }
+    }
+  ]
+}
