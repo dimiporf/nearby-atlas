@@ -87,7 +87,7 @@ public final class AtlasActivity extends Activity {
         page.addView(gpsStatus);
         banner = new TextView(this);
         banner.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
-        banner.setText("Hold on the map to save a pin");
+        banner.setText("Hold to save a pin");
         page.addView(banner);
         mapView = new MapView(this);
         mapView.setOnTouchListener((view, event) -> {
@@ -175,7 +175,7 @@ public final class AtlasActivity extends Activity {
         position.detach();
         MapLibre.setConnected(offline ? Boolean.FALSE : null);
         getPreferences(MODE_PRIVATE).edit().putBoolean("openOffline", offline).apply();
-        banner.setText(offline ? "Offline map · Hold to save a pin" : "Online map · Save an area from Map tools");
+        banner.setText(offline ? "Offline · Hold to save a pin" : "Online · Hold to save a pin");
         map.setStyle(new Style.Builder().fromUri(MapDownloads.STYLE), style -> {
             filters.install(style, GlassPanel.dark(this));
             pinSource = new GeoJsonSource("pins");
@@ -206,8 +206,8 @@ public final class AtlasActivity extends Activity {
 
     private void refreshLocation() {
         var fix = position.current();
-        gpsStatus.setText(!position.permitted() ? "Show my position · enable precise location"
-                : fix == null ? "GPS · waiting for a fresh fix"
+        gpsStatus.setText(!position.permitted() ? "GPS · Tap to enable precise location"
+                : fix == null ? "GPS · Acquiring position"
                 : fix.hasAccuracy() ? "GPS · ±" + Math.round(fix.getAccuracy()) + " m · tap to center"
                 : "GPS · accuracy unavailable · tap to center");
     }

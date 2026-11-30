@@ -24,6 +24,9 @@ public final class RadioActivity extends Activity {
     private TextView status, history;
     private EditText message;
     private Button talk;
+    private Button send;
+    private Button microphone;
+    private AlertDialog peerPicker;
     private boolean active;
     private volatile boolean talking, listening;
     private Thread captureThread;
@@ -38,6 +41,7 @@ public final class RadioActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         AtlasLayout.inset(this, root, 12);
+        root.setFocusableInTouchMode(true);
         root.addView(AtlasLayout.title(this, "ATLAS · Intercom"));
         ScrollView screen = new ScrollView(this);
         screen.addView(page);
@@ -55,31 +59,68 @@ public final class RadioActivity extends Activity {
         history.setMovementMethod(new android.text.method.ScrollingMovementMethod());
         message = new EditText(this);
         message.setHint("Message to connected devices");
+        message.setSingleLine(true);
+        message.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        message.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEND) return false;
+            sendText();
+            return true;
+        });
+        message.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                updateSend();
+            }
+            @Override public void afterTextChanged(android.text.Editable text) {}
+        });
         message.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
         talk = new Button(this);
         talk.setText("Hold to talk");
-        talk.setMinHeight(AtlasLayout.dp(this, 118));
+        talk.setMinHeight(AtlasLayout.dp(this, 96));
         talk.setTextSize(20);
         talk.setLetterSpacing(0.08f);
         talk.setTextColor(0xfff5f4e7);
         talk.setOnTouchListener((view, event) -> {
             switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN: startTalk(); return true;
+                case MotionEvent.ACTION_DOWN:
+                    view.getParent().requestDisallowInterceptTouchEvent(true);
+                    startTalk();
+                    return true;
                 case MotionEvent.ACTION_UP: view.performClick(); stopTalk(); return true;
                 case MotionEvent.ACTION_CANCEL: stopTalk(); return true;
                 default: return true;
             }
         });
         page.addView(status);
-        page.addView(button("Find nearby devices", () -> permissions(10)));
-        page.addView(devices);
+        page.addView(button("Nearby devices", this::showPeers));
         page.addView(talk);
-        page.addView(button("Enable microphone", () -> permissions(11)));
+        microphone = button("Enable microphone", () -> permissions(11));
+        page.addView(microphone);
         page.addView(history);
-        page.addView(message);
-        page.addView(button("Send message", this::sendText));
+        LinearLayout composer = new LinearLayout(this);
+        composer.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        composer.addView(message, new LinearLayout.LayoutParams(0, -2, 1));
+        send = button("Send", this::sendText);
+        composer.addView(send);
+        root.addView(composer);
         setContentView(root);
         render();
+    }
+
+    private void showPeers() {
+        if (peerPicker != null && peerPicker.isShowing()) return;
+        ScrollView list = new ScrollView(this);
+        list.addView(devices);
+        peerPicker = new AlertDialog.Builder(this).setTitle("Nearby devices")
+                .setView(list).setNegativeButton("Done", null).create();
+        peerPicker.setOnDismissListener(dialog -> list.removeView(devices));
+        peerPicker.show();
+        if (!active) permissions(10);
+        render();
+    }
+
+    private void updateSend() {
+        if (send != null) send.setEnabled(!connected.isEmpty() && !message.getText().toString().trim().isEmpty());
     }
 
     private Button button(String label, Runnable command) {
@@ -284,10 +325,29 @@ public final class RadioActivity extends Activity {
         status.setText((talking ? "TX · TRANSMITTING" : listening ? "RX · RECEIVING"
                 : active ? "STANDBY · NEARBY" : "STANDBY · RADIO OFF") + "\n" + connected.size() + " connected");
         talk.setText(talking ? "Transmitting…" : listening ? "Receiving…" : "Hold to talk");
+        talk.setEnabled(!connected.isEmpty());
+        microphone.setVisibility(checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED ? android.view.View.GONE : android.view.View.VISIBLE);
+        updateSend();
         talk.setBackground(GlassPanel.surface(this, talking ? 0xff883c31 : listening ? 0xff2e5961 : 0xff465b3f,
                 0xff879675, 24));
         devices.removeAllViews();
+        if (peers.isEmpty()) {
+            TextView empty = new TextView(this);
+            int inset = AtlasLayout.dp(this, 16);
+            empty.setPadding(inset, inset, inset, inset);
+            empty.setText(active ? "Searching… Open ATLAS Intercom on another phone."
+                    : "Enable Wi-Fi and Bluetooth, then allow nearby devices.");
+            devices.addView(empty);
+        }
         peers.forEach((id, name) -> {
+            if (connected.contains(id) || pending.contains(id)) {
+                TextView row = new TextView(this);
+                int inset = AtlasLayout.dp(this, 12);
+                row.setPadding(inset, inset, inset, inset);
+                row.setText(name + (connected.contains(id) ? " · Connected" : " · Pairing"));
+                devices.addView(row);
+            }
             if (!connected.contains(id) && !pending.contains(id)) devices.addView(button("Pair with " + name, () -> {
                 if (connected.size() + pending.size() >= 4) return;
                 pending.add(id);
