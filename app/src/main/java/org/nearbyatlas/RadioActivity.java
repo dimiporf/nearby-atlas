@@ -35,13 +35,19 @@ public final class RadioActivity extends Activity {
         client = Nearby.getConnectionsClient(this);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(32, 90, 32, 32);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        AtlasLayout.inset(this, root, 12);
+        root.addView(AtlasLayout.title(this, "ATLAS · Radio"));
+        ScrollView screen = new ScrollView(this);
+        screen.addView(page);
+        root.addView(screen, new LinearLayout.LayoutParams(-1, 0, 1));
         status = new TextView(this);
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
         history = new TextView(this);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(history);
+        history.setMaxLines(8);
+        history.setMovementMethod(new android.text.method.ScrollingMovementMethod());
         message = new EditText(this);
         message.setHint("Message to connected devices");
         message.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
@@ -58,12 +64,12 @@ public final class RadioActivity extends Activity {
         page.addView(status);
         page.addView(button("Find nearby devices", () -> permissions(10)));
         page.addView(devices);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        page.addView(history);
         page.addView(message);
         page.addView(button("Send message", this::sendText));
         page.addView(button("Enable microphone", () -> permissions(11)));
         page.addView(talk);
-        setContentView(page);
+        setContentView(root);
         render();
     }
 
