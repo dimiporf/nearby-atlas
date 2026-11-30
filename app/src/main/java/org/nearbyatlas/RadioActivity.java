@@ -38,7 +38,7 @@ public final class RadioActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         AtlasLayout.inset(this, root, 12);
-        root.addView(AtlasLayout.title(this, "ATLAS · Radio"));
+        root.addView(AtlasLayout.title(this, "ATLAS · Intercom"));
         ScrollView screen = new ScrollView(this);
         screen.addView(page);
         root.addView(screen, new LinearLayout.LayoutParams(-1, 0, 1));

@@ -14,11 +14,6 @@ final class AtlasLayout {
     static void inset(Activity activity, LinearLayout view, int spacing) {
         int pad = dp(activity, spacing);
         view.setPadding(pad, pad, pad, pad);
-        if (Build.VERSION.SDK_INT >= 30 && activity.getWindow().getInsetsController() != null) {
-            int flags = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            activity.getWindow().getInsetsController().setSystemBarsAppearance(flags, flags);
-        }
         if (Build.VERSION.SDK_INT >= 30) view.setOnApplyWindowInsetsListener((target, insets) -> {
             var safe = insets.getInsets(WindowInsets.Type.systemBars() |
                     WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -32,7 +27,7 @@ final class AtlasLayout {
         title.setText(label);
         title.setTextSize(25);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
-        title.setTextColor(Color.rgb(20, 47, 47));
+        title.setTextColor(Color.rgb(216, 207, 154));
         return title;
     }
 }

@@ -25,12 +25,22 @@ public final class AtlasActivity extends Activity {
     private MapLibreMap map;
     private MapDownloads downloads;
     private TextView banner;
+    private android.widget.Button headingButton;
+    private MapHeading heading;
+    private MapFilters filters;
+    private boolean followHeading;
+    private boolean resumed;
     private android.os.CancellationSignal locationRequest;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         MapLibre.getInstance(this);
         downloads = new MapDownloads(this);
+        filters = new MapFilters(getPreferences(MODE_PRIVATE));
+        followHeading = getPreferences(MODE_PRIVATE).getBoolean("followHeading", true);
+        heading = new MapHeading(this, bearing -> {
+            if (map != null && followHeading) setBearing(bearing);
+        });
         try {
             pins = new JSONArray(getPreferences(MODE_PRIVATE).getString("pins", "[]"));
         } catch (JSONException error) {
@@ -42,12 +52,27 @@ public final class AtlasActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         AtlasLayout.inset(this, page, 12);
         LinearLayout header = new LinearLayout(this);
-        header.addView(AtlasLayout.title(this, "ATLAS"), new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(AtlasLayout.title(this, "ATLAS · Maps"), new LinearLayout.LayoutParams(0, -2, 1));
         android.widget.Button menu = new android.widget.Button(this);
-        menu.setText("Menu");
+        menu.setText("Map tools");
         menu.setOnClickListener(view -> openMenu());
         header.addView(menu);
         page.addView(header);
+        headingButton = new android.widget.Button(this);
+        headingButton.setOnClickListener(view -> {
+            followHeading = !followHeading;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("followHeading", followHeading).apply();
+            applyHeadingMode();
+        });
+        LinearLayout controls = new LinearLayout(this);
+        controls.addView(headingButton, new LinearLayout.LayoutParams(0, -2, 2));
+        android.widget.Button filterButton = new android.widget.Button(this);
+        filterButton.setText("Filters");
+        filterButton.setOnClickListener(view -> {
+            if (map != null) map.getStyle(style -> filters.select(this, style));
+        });
+        controls.addView(filterButton, new LinearLayout.LayoutParams(0, -2, 1));
+        page.addView(controls);
         banner = new TextView(this);
         banner.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
         banner.setText("Hold on the map to save a pin");
@@ -68,15 +93,21 @@ public final class AtlasActivity extends Activity {
                             Double.longBitsToDouble(prefs.getLong("mapLon", Double.doubleToLongBits(13.40)))))
                     .zoom(14).build());
             showMap(cached);
+            applyHeadingMode();
                 map.addOnMapLongClickListener(position -> {
                     if (pinSource == null) return false;
                     addPin(position);
                     return true;
                 });
                 map.addOnMapClickListener(position -> {
-                    var hits = map.queryRenderedFeatures(map.getProjection().toScreenLocation(position), "pin-dots");
+                    var hits = map.queryRenderedFeatures(map.getProjection().toScreenLocation(position),
+                            "pin-dots", MapFilters.DOTS, MapFilters.LABELS);
                     if (hits.isEmpty()) return false;
-                    new AlertDialog.Builder(this).setMessage(hits.get(0).getStringProperty("name"))
+                    var hit = hits.get(0);
+                    String name = hit.getStringProperty("name");
+                    if (name == null) name = hit.getStringProperty("subclass");
+                    if (name == null) name = hit.getStringProperty("class");
+                    new AlertDialog.Builder(this).setMessage(name == null ? "Saved point" : name)
                             .setPositiveButton("Close", null).show();
                     return true;
                 });
@@ -86,25 +117,43 @@ public final class AtlasActivity extends Activity {
     private void openMenu() {
         if (map == null) return;
         String[] options = {"Download around my location", "Download around map center",
-                "Saved offline maps", "Online map", "Messages and walkie-talkie"};
-        new AlertDialog.Builder(this).setTitle("ATLAS menu").setItems(options, (dialog, index) -> {
+                "Saved offline maps", "Online map"};
+        new AlertDialog.Builder(this).setTitle("Map tools").setItems(options, (dialog, index) -> {
             switch (index) {
                 case 0: locate(); break;
                 case 1: chooseRadius(map.getCameraPosition().target); break;
                 case 2: downloads.saved(region -> openOffline(region.getDefinition().getBounds().getCenter())); break;
                 case 3: showMap(false); break;
-                case 4: startActivity(new android.content.Intent(this, RadioActivity.class)); break;
                 default: break;
             }
         }).show();
+    }
+
+    private void applyHeadingMode() {
+        headingButton.setText(followHeading ? "Heading: follows phone" : "Heading: north up");
+        if (map == null) return;
+        map.getUiSettings().setRotateGesturesEnabled(!followHeading);
+        if (!followHeading) {
+            heading.stop();
+            setBearing(0);
+        } else if (resumed && !heading.start()) {
+            headingButton.setText("Heading: sensor unavailable");
+        }
+    }
+
+    private void setBearing(double bearing) {
+        var position = map.getCameraPosition();
+        map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                new CameraPosition.Builder(position).bearing(bearing).build()));
     }
 
     private void showMap(boolean offline) {
         pinSource = null;
         MapLibre.setConnected(offline ? Boolean.FALSE : null);
         getPreferences(MODE_PRIVATE).edit().putBoolean("openOffline", offline).apply();
-        banner.setText(offline ? "Offline map · Hold to save a pin" : "Online map · Save an area from Menu");
+        banner.setText(offline ? "Offline map · Hold to save a pin" : "Online map · Save an area from Map tools");
         map.setStyle(new Style.Builder().fromUri(MapDownloads.STYLE), style -> {
+            filters.install(style);
             pinSource = new GeoJsonSource("pins");
             style.addSource(pinSource);
             style.addLayer(new CircleLayer("pin-dots", "pins").withProperties(
@@ -117,7 +166,7 @@ public final class AtlasActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit()
                 .putLong("mapLat", Double.doubleToLongBits(center.getLatitude()))
                 .putLong("mapLon", Double.doubleToLongBits(center.getLongitude())).apply();
-        map.setCameraPosition(new CameraPosition.Builder().target(center).zoom(14).build());
+        map.setCameraPosition(new CameraPosition.Builder(map.getCameraPosition()).target(center).zoom(14).build());
         showMap(true);
     }
 
@@ -168,7 +217,7 @@ public final class AtlasActivity extends Activity {
     private void addPin(LatLng position) {
         EditText input = new EditText(this);
         input.setSingleLine();
-        input.setHint("Name or note");
+        input.setHint("Point name");
         new AlertDialog.Builder(this).setTitle("Save offline pin").setView(input)
                 .setNegativeButton("Cancel", null).setPositiveButton("Save", (dialog, button) -> {
                     String name = input.getText().toString().trim();
@@ -191,8 +240,18 @@ public final class AtlasActivity extends Activity {
     }
 
     @Override protected void onStart() { super.onStart(); mapView.onStart(); }
-    @Override protected void onResume() { super.onResume(); mapView.onResume(); }
-    @Override protected void onPause() { mapView.onPause(); super.onPause(); }
+    @Override protected void onResume() {
+        super.onResume();
+        mapView.onResume();
+        resumed = true;
+        applyHeadingMode();
+    }
+    @Override protected void onPause() {
+        resumed = false;
+        heading.stop();
+        mapView.onPause();
+        super.onPause();
+    }
     @Override protected void onStop() { mapView.onStop(); super.onStop(); }
     @Override protected void onDestroy() {
         if (locationRequest != null) locationRequest.cancel();

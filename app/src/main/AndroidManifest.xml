@@ -7,9 +7,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
-    <application android:label="ATLAS" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+    <application android:label="ATLAS" android:icon="@drawable/ic_atlas" android:theme="@style/AtlasTheme" android:allowBackup="false">
         <activity android:name=".RadioActivity" android:exported="false"/>
-        <activity android:name=".AtlasActivity" android:exported="true">
+        <activity android:name=".AtlasActivity" android:exported="false"/>
+        <activity android:name=".HomeActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
     </application>
