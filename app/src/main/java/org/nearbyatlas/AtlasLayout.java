@@ -7,6 +7,13 @@ import android.view.WindowInsets;
 import android.widget.*;
 
 final class AtlasLayout {
+    static void icon(Activity activity, Button button, int resource) {
+        var drawable = activity.getDrawable(resource).mutate();
+        drawable.setTint(GlassPanel.dark(activity) ? 0xffd8cf9a : 0xff314630);
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null);
+        button.setCompoundDrawablePadding(dp(activity, 6));
+    }
+
     static int dp(Activity activity, int value) {
         return Math.round(value * activity.getResources().getDisplayMetrics().density);
     }

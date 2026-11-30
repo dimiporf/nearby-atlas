@@ -25,7 +25,7 @@ public final class AtlasActivity extends Activity {
     private MapLibreMap map;
     private MapDownloads downloads;
     private TextView banner;
-    private android.widget.Button headingButton;
+    private android.widget.ImageButton compass, recenter;
     private MapHeading heading;
     private LivePosition position;
     private TextView gpsStatus;
@@ -63,27 +63,32 @@ public final class AtlasActivity extends Activity {
         header.addView(AtlasLayout.title(this, "ATLAS · Maps"), new LinearLayout.LayoutParams(0, -2, 1));
         android.widget.Button menu = new android.widget.Button(this);
         menu.setText("Map tools");
+        AtlasLayout.icon(this, menu, R.drawable.ic_map_tools);
         menu.setOnClickListener(view -> openMenu());
         header.addView(menu);
         page.addView(header);
-        headingButton = new android.widget.Button(this);
-        headingButton.setOnClickListener(view -> {
+        compass = mapControl(R.drawable.ic_compass);
+        var needle = new android.graphics.drawable.RotateDrawable();
+        needle.setDrawable(getDrawable(R.drawable.ic_compass));
+        needle.setFromDegrees(0);
+        needle.setToDegrees(-360);
+        compass.setImageDrawable(needle);
+        compass.setOnClickListener(view -> {
             followHeading = !followHeading;
             getPreferences(MODE_PRIVATE).edit().putBoolean("followHeading", followHeading).apply();
             applyHeadingMode();
         });
         LinearLayout controls = new LinearLayout(this);
-        controls.addView(headingButton, new LinearLayout.LayoutParams(0, -2, 2));
         android.widget.Button filterButton = new android.widget.Button(this);
         filterButton.setText("Filters");
+        AtlasLayout.icon(this, filterButton, R.drawable.ic_filter);
         filterButton.setOnClickListener(view -> {
             if (map != null) map.getStyle(style -> filters.select(this, style));
         });
-        controls.addView(filterButton, new LinearLayout.LayoutParams(0, -2, 1));
+        controls.addView(filterButton, new LinearLayout.LayoutParams(-1, -2));
         page.addView(controls);
         gpsStatus = new TextView(this);
         gpsStatus.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
-        gpsStatus.setOnClickListener(view -> centerOnPosition());
         page.addView(gpsStatus);
         banner = new TextView(this);
         banner.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
@@ -103,20 +108,30 @@ public final class AtlasActivity extends Activity {
             }
             return false;
         });
-        page.addView(mapView, new LinearLayout.LayoutParams(-1, 0, 1));
+        android.widget.FrameLayout mapFrame = new android.widget.FrameLayout(this);
+        mapFrame.addView(mapView, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        placeControl(mapFrame, compass, android.view.Gravity.TOP | android.view.Gravity.END, 12);
+        recenter = mapControl(R.drawable.ic_crosshair);
+        recenter.setContentDescription("Center on my position");
+        recenter.setTooltipText("Center on my position");
+        recenter.setOnClickListener(view -> centerOnPosition());
+        placeControl(mapFrame, recenter, android.view.Gravity.BOTTOM | android.view.Gravity.END, 24);
+        page.addView(mapFrame, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
         mapView.onCreate(state);
         mapView.getMapAsync(ready -> {
             map = ready;
             map.getUiSettings().setRotateGesturesEnabled(true);
             map.getUiSettings().setTiltGesturesEnabled(true);
-            map.getUiSettings().setCompassEnabled(true);
+            map.getUiSettings().setCompassEnabled(false);
             var prefs = getPreferences(MODE_PRIVATE);
             boolean cached = prefs.getBoolean("openOffline", false);
             if (state == null) map.setCameraPosition(new CameraPosition.Builder()
                     .target(new LatLng(Double.longBitsToDouble(prefs.getLong("mapLat", Double.doubleToLongBits(52.52))),
                             Double.longBitsToDouble(prefs.getLong("mapLon", Double.doubleToLongBits(13.40)))))
-                    .zoom(14).build());
+                    .zoom(readCamera("mapZoom", 14))
+                    .tilt(readCamera("mapTilt", 0))
+                    .bearing(followHeading ? readCamera("mapBearing", 0) : 0).build());
             showMap(cached);
             applyHeadingMode();
                 map.addOnMapLongClickListener(position -> {
@@ -138,33 +153,75 @@ public final class AtlasActivity extends Activity {
         });
     }
 
+    private android.widget.ImageButton mapControl(int icon) {
+        android.widget.ImageButton button = new android.widget.ImageButton(this);
+        int padding = AtlasLayout.dp(this, 13);
+        button.setPadding(padding, padding, padding, padding);
+        button.setImageResource(icon);
+        button.setColorFilter(0xffe6dca9);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x55e6dca9),
+                GlassPanel.surface(this, 0xf2293829, 0xff78866a, 14), null));
+        button.setElevation(AtlasLayout.dp(this, 4));
+        return button;
+    }
+
+    private void placeControl(android.widget.FrameLayout frame, android.view.View control, int gravity, int margin) {
+        int size = AtlasLayout.dp(this, 52);
+        var params = new android.widget.FrameLayout.LayoutParams(size, size, gravity);
+        params.setMarginEnd(AtlasLayout.dp(this, 12));
+        params.topMargin = params.bottomMargin = AtlasLayout.dp(this, margin);
+        frame.addView(control, params);
+    }
+
+    private double readCamera(String key, double fallback) {
+        return Double.longBitsToDouble(getPreferences(MODE_PRIVATE).getLong(key, Double.doubleToLongBits(fallback)));
+    }
+
+    private void saveCamera() {
+        if (map == null) return;
+        var camera = map.getCameraPosition();
+        if (camera.target == null) return;
+        getPreferences(MODE_PRIVATE).edit()
+                .putLong("mapLat", Double.doubleToLongBits(camera.target.getLatitude()))
+                .putLong("mapLon", Double.doubleToLongBits(camera.target.getLongitude()))
+                .putLong("mapZoom", Double.doubleToLongBits(camera.zoom))
+                .putLong("mapTilt", Double.doubleToLongBits(camera.tilt))
+                .putLong("mapBearing", Double.doubleToLongBits(camera.bearing)).apply();
+    }
+
     private void openMenu() {
         if (map == null) return;
         String[] options = {"Download around my location", "Download around map center",
-                "Saved offline maps", "Online map", "Center on my position"};
+                "Saved offline maps", "Online map"};
         GlassPanel.show(this, "Map tools", options, index -> {
             switch (index) {
                 case 0: locate(); break;
                 case 1: chooseRadius(map.getCameraPosition().target); break;
                 case 2: downloads.saved(region -> openOffline(region.getDefinition().getBounds().getCenter())); break;
                 case 3: showMap(false); break;
-                case 4: centerOnPosition(); break;
                 default: break;
             }
         });
     }
 
     private void applyHeadingMode() {
-        headingButton.setText(followHeading ? "Heading: follows phone" : "Heading: north up");
+        String label = followHeading ? "Compass: following phone. Tap to lock north."
+                : "Compass: north locked. Tap to follow phone.";
+        compass.setSelected(!followHeading);
+        compass.setContentDescription(label);
+        compass.setTooltipText(label);
+        compass.setColorFilter(followHeading ? 0xffe6dca9 : 0xff94d29e);
         if (map == null) return;
-        map.getUiSettings().setRotateGesturesEnabled(!followHeading);
+        map.getUiSettings().setRotateGesturesEnabled(false);
         if (!followHeading) setBearing(0);
         if (resumed && !heading.start() && followHeading) {
-            headingButton.setText("Heading: sensor unavailable");
+            compass.setContentDescription("Compass sensor unavailable");
         }
     }
 
     private void setBearing(double bearing) {
+        compass.setImageLevel((int) Math.round(((bearing % 360 + 360) % 360) * 10000 / 360));
         var position = map.getCameraPosition();
         map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                 new CameraPosition.Builder(position).bearing(bearing).build()));
@@ -206,10 +263,10 @@ public final class AtlasActivity extends Activity {
 
     private void refreshLocation() {
         var fix = position.current();
-        gpsStatus.setText(!position.permitted() ? "GPS · Tap to enable precise location"
+        gpsStatus.setText(!position.permitted() ? "GPS · Precise location permission needed"
                 : fix == null ? "GPS · Acquiring position"
-                : fix.hasAccuracy() ? "GPS · ±" + Math.round(fix.getAccuracy()) + " m · tap to center"
-                : "GPS · accuracy unavailable · tap to center");
+                : fix.hasAccuracy() ? "GPS · ±" + Math.round(fix.getAccuracy()) + " m"
+                : "GPS · accuracy unavailable");
     }
 
     private final Runnable gpsTick = new Runnable() {
@@ -320,7 +377,9 @@ public final class AtlasActivity extends Activity {
         applyHeadingMode();
     }
     @Override protected void onPause() {
+        saveCamera();
         resumed = false;
+        mapTouched = false;
         gpsStatus.removeCallbacks(gpsTick);
         position.stop();
         if (caption != null) caption.dismiss();
@@ -337,6 +396,7 @@ public final class AtlasActivity extends Activity {
     }
     @Override public void onLowMemory() { super.onLowMemory(); mapView.onLowMemory(); }
     @Override protected void onSaveInstanceState(Bundle state) {
+        saveCamera();
         super.onSaveInstanceState(state);
         mapView.onSaveInstanceState(state);
     }

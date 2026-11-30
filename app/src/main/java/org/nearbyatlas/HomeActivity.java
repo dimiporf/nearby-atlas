@@ -29,6 +29,7 @@ public final class HomeActivity extends Activity {
     private void section(LinearLayout content, String name, String detail, Class<?> target) {
         Button button = new Button(this);
         button.setText(name);
+        AtlasLayout.icon(this, button, target == AtlasActivity.class ? R.drawable.ic_map_tools : R.drawable.ic_radio);
         button.setMinHeight(AtlasLayout.dp(this, 58));
         button.setOnClickListener(view -> startActivity(new Intent(this, target)));
         LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1, -2);
