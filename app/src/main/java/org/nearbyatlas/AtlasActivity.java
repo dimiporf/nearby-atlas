@@ -42,6 +42,10 @@ public final class AtlasActivity extends Activity {
         banner.setPadding(20, 20, 20, 20);
         banner.setText("Nearby Atlas · Schematic demo\nHold to add a pin. Tap a pin to see its name.");
         page.addView(banner);
+        android.widget.Button radio = new android.widget.Button(this);
+        radio.setText("Nearby chat and radio");
+        radio.setOnClickListener(view -> startActivity(new android.content.Intent(this, RadioActivity.class)));
+        page.addView(radio);
         mapView = new MapView(this);
         page.addView(mapView, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);

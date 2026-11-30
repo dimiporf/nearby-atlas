@@ -9,10 +9,20 @@ JDK 17 and Android SDK 35. Use `gradlew.bat assembleDebug` on Windows.
 ## Roadmap
 
 1. Import complete regional maps from a source permitting offline distribution. Package styles, tiles, fonts and sprites, plus a local searchable POI index with provenance and snapshot dates. Keep drinking water separate from bodies of water. Add GNSS accuracy and timestamp, and personal pin editing and export.
-2. Add Nearby Connections with mutual verification code, durable outbox, duplicate suppression and delivery receipts. Add sharing a pin as a structured message. Keep the map usable independently of the messaging transport.
+2. Build on the existing Nearby radio session by adding a durable outbox, duplicate suppression, delivery receipts and structured pin sharing. Keep the map usable independently of the messaging transport.
 3. Add local-only hotspot fallback. Test group size 2–5 before experimental relay or voice notes.
 
 ## Device acceptance
+
+### Text and live radio prototype
+
+Open **Nearby chat and radio** on every phone. In airplane mode, manually enable Bluetooth and Wi-Fi without joining a router. Tap **Find nearby devices** on each phone, then **Pair with** from one side. Compare the displayed verification code and accept on both. Each handset pairs directly with each participant it needs to reach.
+
+1. Send a text message in each direction. The sender's queue indicator does not assert delivery. Verify the received text on the recipient's screen.
+2. Enable the microphone on both phones. Hold **Hold to talk** and say a sentence. The other handset should begin playing the live stream before release. Release and reverse roles. Repeat with three phones and verify both listeners receive the same talk burst.
+3. Release, cancel a touch, or leave the screen and verify the microphone stops. Check disconnection and repeat pairing after returning.
+
+Google Play Services Nearby handles the encrypted transport. Radio sessions run with the radio screen open. Messages are kept in the session UI. Simultaneous talk bursts can collide, and there is no message relay or shared floor arbitration in this build.
 
 Run on Redmi Note 13 Pro+ and Galaxy S26 Ultra separately. Reboot in airplane mode, open map, pan/zoom/twist/tilt and reset north. Add a pin and check it after restarting. When real region packs exist, repeat for an unvisited neighborhood and verify labels and POI search. For chat, keep cellular off and re-enable Wi-Fi and Bluetooth with no access point, then check pairing, receipts and retry. Neither physical device is verified here.
 
