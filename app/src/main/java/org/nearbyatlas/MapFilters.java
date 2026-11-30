@@ -9,21 +9,26 @@ import org.maplibre.android.style.layers.SymbolLayer;
 import static org.maplibre.android.style.expressions.Expression.*;
 import static org.maplibre.android.style.layers.PropertyFactory.*;
 import static org.maplibre.android.style.layers.Property.NONE;
+import static org.maplibre.android.style.layers.Property.VISIBLE;
 import static org.maplibre.android.style.layers.Property.TEXT_ANCHOR_TOP;
 
 final class MapFilters {
     static final String DOTS = "atlas-poi-dots";
     static final String LABELS = "atlas-poi-labels";
     private static final String[] NAMES = {"Public transport", "Food and groceries", "Fuel and charging",
-            "Public services", "Parks and recreation"};
+            "Public services", "Parks and recreation", "Street names and route numbers"};
     private static final String[][] EXTRA = {
             {"bus", "rail", "ferry", "station", "bus_stop"},
             {"grocery", "supermarket", "bakery", "restaurant", "cafe", "fast_food", "convenience"},
             {"fuel", "charging_station"},
-            {"police", "fire_station", "townhall", "post_office", "toilets", "shelter"},
+            {"townhall", "post_office", "toilets", "community_centre"},
             {"park", "playground", "sports_centre", "picnic_site"}
     };
     private static final String[] HEALTH = {"pharmacy", "hospital", "clinic", "doctors"};
+    private static final String[] WATER = {"drinking_water"};
+    private static final String[] RESPONSE = {"fire_station", "police", "ambulance_station", "emergency_phone"};
+    private static final String[] CIVIL = {"civil_defense_shelter", "bomb_shelter", "emergency_assembly_point"};
+    private static final int STREET_LABELS = 1 << EXTRA.length;
     private final SharedPreferences prefs;
 
     MapFilters(SharedPreferences prefs) { this.prefs = prefs; }
@@ -33,7 +38,7 @@ final class MapFilters {
             String id = layer.getId();
             boolean road = (id.startsWith("road_") || id.startsWith("bridge_") || id.startsWith("tunnel_"))
                     && !id.contains("rail");
-            boolean core = id.equals("background") || id.startsWith("highway-") ||
+            boolean core = id.equals("background") || streetLabel(id) ||
                     id.startsWith("water") || road;
             if (!core) layer.setProperties(visibility(NONE));
             else if (dark) {
@@ -50,7 +55,9 @@ final class MapFilters {
         }
         if (style.getSource("openmaptiles") == null) return;
         var dots = new CircleLayer(DOTS, "openmaptiles").withSourceLayer("poi").withProperties(
-                circleRadius(5f), circleColor(matchClasses(HEALTH, "#9E3D37", "#355F63")),
+                circleRadius(6f), circleColor(switchCase(
+                        matches(HEALTH), tint("#AD4038"), matches(WATER), tint("#287DB0"),
+                        matches(RESPONSE), tint("#A65C20"), matches(CIVIL), tint("#775393"), tint("#656C5B"))),
                 circleStrokeColor("#FFFFFF"), circleStrokeWidth(1.5f));
         dots.setMinZoom(13);
         style.addLayer(dots);
@@ -59,7 +66,7 @@ final class MapFilters {
                 textFont(new String[]{"Noto Sans Regular"}), textSize(12f),
                 textColor(dark ? "#F5F0DA" : "#252A24"), textHaloColor(dark ? "#202820" : "#FFFFFF"), textHaloWidth(1.2f),
                 textOffset(new Float[]{0f, 0.7f}), textAnchor(TEXT_ANCHOR_TOP));
-        labels.setMinZoom(14);
+        labels.setMinZoom(16);
         style.addLayer(labels);
         apply(style);
     }
@@ -68,7 +75,7 @@ final class MapFilters {
         boolean[] checks = new boolean[NAMES.length];
         int current = prefs.getInt("poiFilters", 0);
         for (int i = 0; i < checks.length; i++) checks[i] = (current & (1 << i)) != 0;
-        new AlertDialog.Builder(activity).setTitle("Show additional places")
+        new AlertDialog.Builder(activity).setTitle("Map details")
                 .setMultiChoiceItems(NAMES, checks, (dialog, which, checked) -> checks[which] = checked)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Apply", (dialog, button) -> {
@@ -81,8 +88,13 @@ final class MapFilters {
 
     private void apply(Style style) {
         java.util.List<String> visible = new java.util.ArrayList<>(java.util.Arrays.asList(HEALTH));
-        visible.add("drinking_water");
+        visible.addAll(java.util.Arrays.asList(WATER));
+        visible.addAll(java.util.Arrays.asList(RESPONSE));
+        visible.addAll(java.util.Arrays.asList(CIVIL));
         int mask = prefs.getInt("poiFilters", 0);
+        for (var layer : style.getLayers()) {
+            if (streetLabel(layer.getId())) layer.setProperties(visibility((mask & STREET_LABELS) != 0 ? VISIBLE : NONE));
+        }
         for (int i = 0; i < EXTRA.length; i++) {
             if ((mask & (1 << i)) != 0) visible.addAll(java.util.Arrays.asList(EXTRA[i]));
         }
@@ -90,7 +102,8 @@ final class MapFilters {
         CircleLayer dots = style.getLayerAs(DOTS);
         SymbolLayer labels = style.getLayerAs(LABELS);
         if (dots != null) dots.setFilter(filter);
-        if (labels != null) labels.setFilter(filter);
+        if (labels != null) labels.setFilter(matches(java.util.stream.Stream.of(HEALTH, WATER, RESPONSE, CIVIL)
+                .flatMap(java.util.Arrays::stream).toArray(String[]::new)));
     }
 
     private static Expression matches(String[] categories) {
@@ -102,8 +115,11 @@ final class MapFilters {
         return any(terms);
     }
 
-    private static Expression matchClasses(String[] categories, String yes, String no) {
-        return switchCase(matches(categories), color(android.graphics.Color.parseColor(yes)),
-                color(android.graphics.Color.parseColor(no)));
+    private static boolean streetLabel(String id) {
+        return id.startsWith("highway-name-") || id.startsWith("highway-shield-") || id.equals("road_shield_us");
+    }
+
+    private static Expression tint(String value) {
+        return color(android.graphics.Color.parseColor(value));
     }
 }
