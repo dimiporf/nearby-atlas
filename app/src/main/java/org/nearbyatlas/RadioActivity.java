@@ -26,6 +26,15 @@ public final class RadioActivity extends Activity {
     private Button talk;
     private Button send;
     private Button microphone;
+    private Button demoToggle, demoLink, demoReceive;
+    private TextView micStatus;
+    private boolean demo, demoConnected;
+    private boolean micRecording;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable endDemoReception = () -> {
+        listening = false;
+        render();
+    };
     private AlertDialog peerPicker;
     private boolean active;
     private volatile boolean talking, listening;
@@ -52,6 +61,9 @@ public final class RadioActivity extends Activity {
         status.setPadding(pad, pad, pad, pad);
         status.setBackground(GlassPanel.surface(this, 0xff202d23, 0xff617458, 18));
         status.setTextColor(0xffcce4a1);
+        micStatus = new TextView(this);
+        micStatus.setTypeface(android.graphics.Typeface.MONOSPACE);
+        micStatus.setPadding(pad, pad / 2, pad, pad / 2);
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
         history = new TextView(this);
@@ -92,10 +104,31 @@ public final class RadioActivity extends Activity {
             }
         });
         page.addView(status);
-        page.addView(button("Nearby devices", this::showPeers));
+        page.addView(micStatus);
+        page.addView(button("Nearby devices", () -> {
+            if (demo) line("Use Connect demo device while in silent demo.");
+            else showPeers();
+        }));
         page.addView(talk);
         microphone = button("Enable microphone", () -> permissions(11));
         page.addView(microphone);
+        demoToggle = button("Silent demo", this::toggleDemo);
+        demoLink = button("Connect demo device", () -> {
+            if (!demo) return;
+            demoConnected = !demoConnected;
+            stopDemoActivity();
+            line(demoConnected ? "DEMO-01 connected" : "DEMO-01 disconnected");
+            render();
+        });
+        demoReceive = button("Simulate incoming voice", () -> {
+            if (!demo || !demoConnected || talking || listening) return;
+            listening = true;
+            render();
+            ui.postDelayed(endDemoReception, 5000);
+        });
+        page.addView(demoToggle);
+        page.addView(demoLink);
+        page.addView(demoReceive);
         page.addView(history);
         LinearLayout composer = new LinearLayout(this);
         composer.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -106,6 +139,26 @@ public final class RadioActivity extends Activity {
         setContentView(root);
         render();
     }
+
+    private void toggleDemo() {
+        if (active || !connected.isEmpty() || !pending.isEmpty()) return;
+        stopDemoActivity();
+        demo = !demo;
+        demoConnected = false;
+        history.setText("");
+        message.setText("");
+        render();
+    }
+
+    private void stopDemoActivity() {
+        ui.removeCallbacks(endDemoReception);
+        if (demo) {
+            talking = false;
+            listening = false;
+        }
+    }
+
+    private boolean hasPeer() { return demo ? demoConnected : !connected.isEmpty(); }
 
     private void showPeers() {
         if (peerPicker != null && peerPicker.isShowing()) return;
@@ -120,7 +173,7 @@ public final class RadioActivity extends Activity {
     }
 
     private void updateSend() {
-        if (send != null) send.setEnabled(!connected.isEmpty() && !message.getText().toString().trim().isEmpty());
+        if (send != null) send.setEnabled(hasPeer() && !message.getText().toString().trim().isEmpty());
     }
 
     private Button button(String label, Runnable command) {
@@ -157,7 +210,7 @@ public final class RadioActivity extends Activity {
     }
 
     private void startNearby() {
-        if (active) return;
+        if (active || demo) return;
         active = true;
         String alias = "Atlas " + UUID.randomUUID().toString().substring(0, 6);
         client.startAdvertising(alias, SERVICE, connections,
@@ -234,7 +287,13 @@ public final class RadioActivity extends Activity {
 
     private void sendText() {
         String value = message.getText().toString().trim();
-        if (value.isEmpty() || connected.isEmpty()) return;
+        if (value.isEmpty() || !hasPeer()) return;
+        if (demo) {
+            line("You → DEMO-01: " + value);
+            line("DEMO-01: Message received");
+            message.setText("");
+            return;
+        }
         client.sendPayload(new ArrayList<>(connected), Payload.fromBytes(value.getBytes(StandardCharsets.UTF_8)))
                 .addOnSuccessListener(unused -> line("You (queued for sending): " + value))
                 .addOnFailureListener(error -> line("Send failed"));
@@ -242,6 +301,10 @@ public final class RadioActivity extends Activity {
     }
 
     private void startTalk() {
+        if (demo) {
+            if (demoConnected && !listening) { talking = true; render(); }
+            return;
+        }
         if (!active || talking || listening || connected.isEmpty()
                 || (captureThread != null && captureThread.isAlive())) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -271,6 +334,11 @@ public final class RadioActivity extends Activity {
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(2048, minimum));
             if (!talking) return;
             mic.startRecording();
+            if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                throw new IllegalStateException("Microphone did not start");
+            runOnUiThread(() -> {
+                if (talking && outgoing == output) { micRecording = true; render(); }
+            });
             byte[] frame = new byte[640];
             long deadline = android.os.SystemClock.elapsedRealtime() + 30000;
             while (talking && android.os.SystemClock.elapsedRealtime() < deadline) {
@@ -309,6 +377,7 @@ public final class RadioActivity extends Activity {
 
     private void stopTalk() {
         talking = false;
+        micRecording = false;
         PipedOutputStream output = outgoing;
         outgoing = null;
         if (output != null) try { output.close(); } catch (IOException ignored) {}
@@ -322,11 +391,24 @@ public final class RadioActivity extends Activity {
     }
 
     private void render() {
-        status.setText((talking ? "TX · TRANSMITTING" : listening ? "RX · RECEIVING"
-                : active ? "STANDBY · NEARBY" : "STANDBY · RADIO OFF") + "\n" + connected.size() + " connected");
+        String mode = talking ? (demo || micRecording ? "TX · TRANSMITTING" : "TX · STARTING")
+                : listening ? "RX · RECEIVING" : "STANDBY";
+        status.setText((demo ? "SILENT DEMO · " : "") + mode + "\n" +
+                (demo ? (demoConnected ? "DEMO-01 · Connected" : "No demo device")
+                        : connected.size() + " connected" + (active ? "" : " · Radio off")));
+        micStatus.setText(demo ? (talking ? "MIC OFF · Simulated transmission" : "MIC OFF · Silent demo")
+                : micRecording ? "MIC LIVE · Recording" : "MIC OFF");
+        micStatus.setTextColor((micRecording || demo && talking) ? 0xffa73628 :
+                GlassPanel.dark(this) ? 0xffd8dfcc : 0xff344734);
         talk.setText(talking ? "Transmitting…" : listening ? "Receiving…" : "Hold to talk");
-        talk.setEnabled(!connected.isEmpty());
-        microphone.setVisibility(checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+        talk.setEnabled(hasPeer() && !listening);
+        demoToggle.setText(demo ? "Exit silent demo" : "Silent demo");
+        demoToggle.setEnabled(demo || !active);
+        demoLink.setVisibility(demo ? android.view.View.VISIBLE : android.view.View.GONE);
+        demoLink.setText(demoConnected ? "Disconnect demo device" : "Connect demo device");
+        demoReceive.setVisibility(demo ? android.view.View.VISIBLE : android.view.View.GONE);
+        demoReceive.setEnabled(demoConnected && !talking && !listening);
+        microphone.setVisibility(demo || checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED ? android.view.View.GONE : android.view.View.VISIBLE);
         updateSend();
         talk.setBackground(GlassPanel.surface(this, talking ? 0xff883c31 : listening ? 0xff2e5961 : 0xff465b3f,
@@ -360,6 +442,7 @@ public final class RadioActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        stopDemoActivity();
         active = false;
         stopTalk();
         if (incoming != null) { client.cancelPayload(incoming.getId()); incoming.close(); }
