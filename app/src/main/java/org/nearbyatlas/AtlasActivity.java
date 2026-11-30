@@ -83,6 +83,7 @@ public final class AtlasActivity extends Activity {
         filterButton.setText("Filters");
         AtlasLayout.icon(this, filterButton, R.drawable.ic_filter);
         filterButton.setOnClickListener(view -> {
+            if (caption != null) caption.dismiss();
             if (map != null) map.getStyle(style -> filters.select(this, style));
         });
         controls.addView(filterButton, new LinearLayout.LayoutParams(-1, -2));
@@ -241,6 +242,7 @@ public final class AtlasActivity extends Activity {
                     circleRadius(8f), circleColor("#BC462C"), circleStrokeWidth(2f), circleStrokeColor("#FFFFFF")));
             updatePins();
             position.install(style);
+            filters.apply(style);
         });
     }
 

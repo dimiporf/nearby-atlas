@@ -16,7 +16,10 @@ final class MapFilters {
     static final String DOTS = "atlas-poi-dots";
     static final String LABELS = "atlas-poi-labels";
     private static final String[] NAMES = {"Public transport", "Food and groceries", "Fuel and charging",
-            "Public services", "Parks and recreation", "Street names and route numbers"};
+            "Public services", "Parks and recreation", "Street names and route numbers",
+            "Roads and paths", "Lakes and rivers", "Hospitals and clinics", "Pharmacies",
+            "Drinking water", "Emergency services", "Civil protection sites",
+            "Personal pins", "My position and accuracy", "Place names"};
     private static final String[][] EXTRA = {
             {"bus", "rail", "ferry", "station", "bus_stop"},
             {"grocery", "supermarket", "bakery", "restaurant", "cafe", "fast_food", "convenience"},
@@ -24,11 +27,24 @@ final class MapFilters {
             {"townhall", "post_office", "toilets", "community_centre"},
             {"park", "playground", "sports_centre", "picnic_site"}
     };
-    private static final String[] HEALTH = {"pharmacy", "hospital", "clinic", "doctors"};
+    private static final String[] HEALTH = {"hospital", "clinic", "doctors"};
+    private static final String[] PHARMACIES = {"pharmacy"};
     private static final String[] WATER = {"drinking_water"};
     private static final String[] RESPONSE = {"fire_station", "police", "ambulance_station", "emergency_phone"};
     private static final String[] CIVIL = {"civil_defense_shelter", "bomb_shelter", "emergency_assembly_point"};
     private static final int STREET_LABELS = 1 << EXTRA.length;
+    private static final int ROADS = 1 << 6;
+    private static final int BODIES_OF_WATER = 1 << 7;
+    private static final int MEDICAL = 1 << 8;
+    private static final int PHARMACY = 1 << 9;
+    private static final int POTABLE = 1 << 10;
+    private static final int SERVICES = 1 << 11;
+    private static final int PROTECTION = 1 << 12;
+    private static final int PERSONAL = 1 << 13;
+    private static final int POSITION = 1 << 14;
+    private static final int PLACE_LABELS = 1 << 15;
+    private static final int INITIAL = ROADS | BODIES_OF_WATER | MEDICAL | PHARMACY | POTABLE
+            | SERVICES | PROTECTION | PERSONAL | POSITION | PLACE_LABELS;
     private final SharedPreferences prefs;
 
     MapFilters(SharedPreferences prefs) { this.prefs = prefs; }
@@ -36,10 +52,8 @@ final class MapFilters {
     void install(Style style, boolean dark) {
         for (var layer : style.getLayers()) {
             String id = layer.getId();
-            boolean road = (id.startsWith("road_") || id.startsWith("bridge_") || id.startsWith("tunnel_"))
-                    && !id.contains("rail");
             boolean core = id.equals("background") || streetLabel(id) ||
-                    id.startsWith("water") || road;
+                    id.startsWith("water") || road(id);
             if (!core) layer.setProperties(visibility(NONE));
             else if (dark) {
                 if (layer instanceof org.maplibre.android.style.layers.BackgroundLayer)
@@ -56,7 +70,7 @@ final class MapFilters {
         if (style.getSource("openmaptiles") == null) return;
         var dots = new CircleLayer(DOTS, "openmaptiles").withSourceLayer("poi").withProperties(
                 circleRadius(6f), circleColor(switchCase(
-                        matches(HEALTH), tint("#AD4038"), matches(WATER), tint("#287DB0"),
+                        any(matches(HEALTH), matches(PHARMACIES)), tint("#AD4038"), matches(WATER), tint("#287DB0"),
                         matches(RESPONSE), tint("#A65C20"), matches(CIVIL), tint("#775393"), tint("#656C5B"))),
                 circleStrokeColor("#FFFFFF"), circleStrokeWidth(1.5f));
         dots.setMinZoom(13);
@@ -68,42 +82,60 @@ final class MapFilters {
                 textOffset(new Float[]{0f, 0.7f}), textAnchor(TEXT_ANCHOR_TOP));
         labels.setMinZoom(16);
         style.addLayer(labels);
-        apply(style);
     }
 
     void select(AtlasActivity activity, Style style) {
         boolean[] checks = new boolean[NAMES.length];
-        int current = prefs.getInt("poiFilters", 0);
+        int current = mask();
         for (int i = 0; i < checks.length; i++) checks[i] = (current & (1 << i)) != 0;
         new AlertDialog.Builder(activity).setTitle("Map details")
                 .setMultiChoiceItems(NAMES, checks, (dialog, which, checked) -> checks[which] = checked)
                 .setNegativeButton("Cancel", null)
+                .setNeutralButton("Hide all", (dialog, button) -> saveAndApply(style, 0))
                 .setPositiveButton("Apply", (dialog, button) -> {
                     int mask = 0;
                     for (int i = 0; i < checks.length; i++) if (checks[i]) mask |= 1 << i;
-                    prefs.edit().putInt("poiFilters", mask).apply();
-                    apply(style);
+                    saveAndApply(style, mask);
                 }).show();
     }
 
-    private void apply(Style style) {
-        java.util.List<String> visible = new java.util.ArrayList<>(java.util.Arrays.asList(HEALTH));
-        visible.addAll(java.util.Arrays.asList(WATER));
-        visible.addAll(java.util.Arrays.asList(RESPONSE));
-        visible.addAll(java.util.Arrays.asList(CIVIL));
-        int mask = prefs.getInt("poiFilters", 0);
+    private int mask() {
+        return prefs.getInt("mapLayerFilters", INITIAL | prefs.getInt("poiFilters", 0));
+    }
+
+    private void saveAndApply(Style style, int mask) {
+        prefs.edit().putInt("mapLayerFilters", mask).apply();
+        apply(style);
+    }
+
+    void apply(Style style) {
+        java.util.List<String> visible = new java.util.ArrayList<>();
+        int mask = mask();
+        if ((mask & MEDICAL) != 0) java.util.Collections.addAll(visible, HEALTH);
+        if ((mask & PHARMACY) != 0) java.util.Collections.addAll(visible, PHARMACIES);
+        if ((mask & POTABLE) != 0) java.util.Collections.addAll(visible, WATER);
+        if ((mask & SERVICES) != 0) java.util.Collections.addAll(visible, RESPONSE);
+        if ((mask & PROTECTION) != 0) java.util.Collections.addAll(visible, CIVIL);
         for (var layer : style.getLayers()) {
-            if (streetLabel(layer.getId())) layer.setProperties(visibility((mask & STREET_LABELS) != 0 ? VISIBLE : NONE));
+            String id = layer.getId();
+            int flag = streetLabel(id) ? STREET_LABELS : road(id) ? ROADS
+                    : id.startsWith("water") ? BODIES_OF_WATER
+                    : id.equals("pin-dots") ? PERSONAL
+                    : id.startsWith("atlas-current-") || id.startsWith("atlas-accuracy") ? POSITION : 0;
+            if (flag != 0) layer.setProperties(visibility((mask & flag) != 0 ? VISIBLE : NONE));
         }
         for (int i = 0; i < EXTRA.length; i++) {
             if ((mask & (1 << i)) != 0) visible.addAll(java.util.Arrays.asList(EXTRA[i]));
         }
-        Expression filter = matches(visible.toArray(new String[0]));
         CircleLayer dots = style.getLayerAs(DOTS);
         SymbolLayer labels = style.getLayerAs(LABELS);
-        if (dots != null) dots.setFilter(filter);
-        if (labels != null) labels.setFilter(matches(java.util.stream.Stream.of(HEALTH, WATER, RESPONSE, CIVIL)
-                .flatMap(java.util.Arrays::stream).toArray(String[]::new)));
+        if (dots != null) dots.setProperties(visibility(visible.isEmpty() ? NONE : VISIBLE));
+        if (labels != null) labels.setProperties(visibility(visible.isEmpty() || (mask & PLACE_LABELS) == 0 ? NONE : VISIBLE));
+        if (!visible.isEmpty()) {
+            Expression filter = matches(visible.toArray(new String[0]));
+            if (dots != null) dots.setFilter(filter);
+            if (labels != null) labels.setFilter(filter);
+        }
     }
 
     private static Expression matches(String[] categories) {
@@ -117,6 +149,11 @@ final class MapFilters {
 
     private static boolean streetLabel(String id) {
         return id.startsWith("highway-name-") || id.startsWith("highway-shield-") || id.equals("road_shield_us");
+    }
+
+    private static boolean road(String id) {
+        return (id.startsWith("road_") || id.startsWith("bridge_") || id.startsWith("tunnel_"))
+                && !id.contains("rail");
     }
 
     private static Expression tint(String value) {
