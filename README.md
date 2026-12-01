@@ -7,9 +7,9 @@ In a crisis, it may not be a dramatic loss of everything at once. It may be a fa
 ATLAS is being built for that moment. Before heading out, download a map of the area to your phone. Once saved, the map can be opened without mobile data or an internet connection. It shows mapped points of interest—such as medical facilities and other local services where that information is available—and lets you add your own named pins for places that matter to your group: a meeting point, a shelter, a route marker, or a useful landmark.
 
 <p align="center">
-  <img src="docs/screenshots/offline-map-pois-dark.png" alt="ATLAS offline map in dark woodland theme with the Dr. Cordula Christoph point of interest selected; location permission is granted, but GPS is still acquiring indoors" width="520" />
+  <img src="docs/screenshots/offline-map-poi-selected-dark-portrait.png" alt="Portrait screenshot of the ATLAS offline map in dark woodland theme with the Dr. Cordula Christoph point of interest selected; location permission is granted, but GPS is still acquiring indoors" width="360" />
   <br />
-  <sub>Offline map with a selected point of interest · location permission granted; GPS fix unavailable indoors · dark woodland theme</sub>
+  <sub>Portrait · offline map with a selected point of interest · location permission granted; GPS fix unavailable indoors · dark woodland theme</sub>
 </p>
 
 When people are nearby but ordinary communication services are not, ATLAS can host a local Intercom channel. Phones discover one another through Google Nearby Connections, which uses supported local radio links such as Wi-Fi or Bluetooth; an internet provider or fixed broadband connection is not required for a nearby session. The channel is open by default. The person hosting it can choose to set an optional PIN for guests.
@@ -17,15 +17,15 @@ When people are nearby but ordinary communication services are not, ATLAS can ho
 The Intercom offers push-to-talk voice and in-channel text. If speaking is inconvenient, a user can send Morse audio through the channel, while another connected phone can listen and translate the tones into text. The standalone Morse screen works independently too: it can listen to audible Morse and decode it, or turn typed text into tones played through the phone speaker.
 
 <p align="center">
-  <img src="docs/screenshots/intercom-messages-dark.png" alt="ATLAS Intercom with sample nearby stations and messages in dark woodland theme" width="520" />
+  <img src="docs/screenshots/intercom-connected-dark-portrait.png" alt="Portrait screenshot of ATLAS Intercom connected to a nearby station in dark woodland theme" width="360" />
   <br />
-  <sub>Sample Intercom screen · station names and messages are illustrative</sub>
+  <sub>Portrait · connected Intercom with push-to-talk controls · dark woodland theme</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/morse-send-dark.png" alt="ATLAS Morse send screen with sample text in dark woodland theme" width="520" />
+  <img src="docs/screenshots/morse-send-light-portrait.png" alt="Portrait screenshot of the ATLAS Morse send screen with sample text and repeat control in the light desert theme" width="360" />
   <br />
-  <sub>Type a message and play it as Morse · dark woodland theme</sub>
+  <sub>Portrait · type a message and play it as Morse, with repeat control · light desert theme</sub>
 </p>
 
 ### A simple example
