@@ -67,9 +67,7 @@ public final class HomeActivity extends Activity {
         button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         button.setLetterSpacing(0.12f);
         button.setTextSize(16);
-        button.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(dark ? 0x35d8cf9a : 0x35415e3d),
-                null, GlassPanel.surface(this, 0xffffffff, 0xffffffff, 14)));
+        button.getCompoundDrawablesRelative()[0].setTint(0xfff1e9ca);
         button.setOnClickListener(view -> startActivity(new Intent(this, target)));
         panel.addView(button, new LinearLayout.LayoutParams(-1, -2));
         TextView description = new TextView(this);

@@ -89,7 +89,11 @@ public final class AtlasActivity extends Activity {
         controls.addView(filterButton, new LinearLayout.LayoutParams(-1, -2));
         page.addView(controls);
         gpsStatus = new TextView(this);
-        gpsStatus.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
+        int lcdInset = AtlasLayout.dp(this, 10);
+        gpsStatus.setPadding(lcdInset, lcdInset, lcdInset, lcdInset);
+        gpsStatus.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        gpsStatus.setTextColor(0xff152211);
+        gpsStatus.setBackgroundResource(R.drawable.field_lcd);
         page.addView(gpsStatus);
         banner = new TextView(this);
         banner.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
@@ -160,9 +164,7 @@ public final class AtlasActivity extends Activity {
         button.setPadding(padding, padding, padding, padding);
         button.setImageResource(icon);
         button.setColorFilter(0xffe6dca9);
-        button.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x55e6dca9),
-                GlassPanel.surface(this, 0xf2293829, 0xff78866a, 14), null));
+        button.setBackgroundResource(R.drawable.field_key);
         button.setElevation(AtlasLayout.dp(this, 4));
         return button;
     }
