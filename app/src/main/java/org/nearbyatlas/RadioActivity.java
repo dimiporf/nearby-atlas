@@ -102,16 +102,6 @@ public final class RadioActivity extends Activity {
         controls.addView(linkPanel);
         controls.addView(transmitPanel);
         face.addView(controls);
-        controls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,oright,ob) -> {
-            boolean wide = r - l >= dp(520);
-            int orientation = wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
-            if (controls.getOrientation() == orientation && linkPanel.getLayoutParams().width == (wide ? 0 : -1)) return;
-            controls.setOrientation(orientation);
-            linkPanel.setLayoutParams(new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0));
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0);
-            size.setMarginStart(wide ? dp(16) : 0);
-            transmitPanel.setLayoutParams(size);
-        });
         controls.setOrientation(LinearLayout.VERTICAL);
         linkPanel.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         transmitPanel.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
@@ -176,15 +166,18 @@ public final class RadioActivity extends Activity {
         hint.setTextColor(ink());
         transmitPanel.addView(hint);
 
+        LinearLayout hardware = new LinearLayout(this);
+        hardware.setOrientation(LinearLayout.VERTICAL);
+        transmitPanel.addView(hardware, new LinearLayout.LayoutParams(-1, -2));
         TextView volumeTitle = label("VOLUME PTT");
         volumeTitle.setTextColor(ink());
         volumeTitle.setTextSize(11); volumeTitle.setGravity(Gravity.CENTER);
-        transmitPanel.addView(volumeTitle);
+        hardware.addView(volumeTitle);
         volumeLever = new VolumeLever(this);
         volumeLever.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         FrameLayout selector = new FrameLayout(this);
         selector.addView(volumeLever, new FrameLayout.LayoutParams(-1, -1));
-        transmitPanel.addView(selector, new LinearLayout.LayoutParams(-1, dp(96)));
+        hardware.addView(selector, new LinearLayout.LayoutParams(-1, dp(96)));
         LinearLayout volume = row();
         pttUp = pttChoice("VOL UP", KeyEvent.KEYCODE_VOLUME_UP);
         pttOff = pttChoice("OFF", 0);
@@ -234,6 +227,24 @@ public final class RadioActivity extends Activity {
         send.setOnClickListener(v -> sendText());
         composer.addView(send);
         messagePanel.addView(composer);
+        controls.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            boolean wide = right - left >= dp(520);
+            int orientation = wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+            if (controls.getOrientation() == orientation) return;
+            controls.setOrientation(orientation);
+            linkPanel.setLayoutParams(new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 2 : 0));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 3 : 0);
+            size.setMarginStart(wide ? dp(16) : 0);
+            transmitPanel.setLayoutParams(size);
+            grille.setVisibility(wide ? View.GONE : View.VISIBLE);
+            ((LinearLayout) hardware.getParent()).removeView(hardware);
+            if (wide) {
+                linkPanel.addView(hardware, new LinearLayout.LayoutParams(-1, -2));
+            } else {
+                transmitPanel.addView(hardware, transmitPanel.indexOfChild(messages),
+                        new LinearLayout.LayoutParams(-1, -2));
+            }
+        });
         setContentView(root);
         render();
     }

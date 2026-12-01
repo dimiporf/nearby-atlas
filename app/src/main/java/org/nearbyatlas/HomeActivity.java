@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
 
 public final class HomeActivity extends Activity {
@@ -85,15 +86,27 @@ public final class HomeActivity extends Activity {
         content.addView(panel, bounds);
         Button button = new Button(this);
         button.setText(name);
-        AtlasLayout.icon(this, button, icon);
         button.setMinHeight(AtlasLayout.dp(this, 48));
         button.setBackgroundTintList(null);
         button.setGravity(Gravity.CENTER);
+        int iconGutter = AtlasLayout.dp(this, 44);
+        button.setPaddingRelative(iconGutter, AtlasLayout.dp(this, 8), iconGutter, AtlasLayout.dp(this, 8));
         button.setLetterSpacing(0.12f);
         button.setTextSize(16);
-        button.getCompoundDrawablesRelative()[0].setTint(dark ? 0xfff1e9ca : 0xff3c2e20);
         button.setOnClickListener(view -> startActivity(new Intent(this, target)));
-        panel.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        FrameLayout key = new FrameLayout(this);
+        key.addView(button, new FrameLayout.LayoutParams(-1, -2));
+        ImageView glyph = new ImageView(this);
+        glyph.setImageResource(icon);
+        glyph.setColorFilter(dark ? 0xfff1e9ca : 0xff3c2e20);
+        glyph.setElevation(button.getElevation() + AtlasLayout.dp(this, 8));
+        glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int glyphSize = AtlasLayout.dp(this, 22);
+        FrameLayout.LayoutParams glyphBounds = new FrameLayout.LayoutParams(glyphSize, glyphSize,
+                Gravity.START | Gravity.CENTER_VERTICAL);
+        glyphBounds.setMarginStart(AtlasLayout.dp(this, 14));
+        key.addView(glyph, glyphBounds);
+        panel.addView(key, new LinearLayout.LayoutParams(-1, -2));
         TextView description = new TextView(this);
         description.setText(detail); description.setGravity(Gravity.CENTER);
         description.setTextColor(dark ? 0xffc7c9b6 : 0xff594a38);
