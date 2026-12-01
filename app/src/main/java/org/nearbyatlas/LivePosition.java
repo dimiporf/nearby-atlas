@@ -88,7 +88,8 @@ final class LivePosition implements LocationListener {
         style.addLayer(new SymbolLayer("atlas-current-arrow", "atlas-position")
                 .withFilter(all(eq(geometryType(), "Point"), has("bearing")))
                 .withProperties(iconImage("atlas-position-arrow"), iconRotate(toNumber(get("bearing"))),
-                        iconRotationAlignment("map"), iconPitchAlignment("viewport"),
+                        iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                        iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
                         iconAllowOverlap(true), iconIgnorePlacement(true)));
         update();
     }

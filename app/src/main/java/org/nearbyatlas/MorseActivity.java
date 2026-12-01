@@ -17,6 +17,7 @@ import android.widget.*;
 import java.util.List;
 
 public final class MorseActivity extends Activity {
+    private static final String PREFERENCES = "morse";
     private static final int MIC_PERMISSION = 17;
     private LinearLayout receive, send;
     private volatile boolean repeatPlayback;
@@ -81,7 +82,13 @@ public final class MorseActivity extends Activity {
             }
         });
         speed.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ink));
-        speed.setSelection(1);
+        speed.setSelection(getSharedPreferences(PREFERENCES, MODE_PRIVATE).getInt("speedIndex", 1));
+        speed.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit().putInt("speedIndex", position).apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
         addSpaced(content, speed);
 
         receive = column();
@@ -225,6 +232,9 @@ public final class MorseActivity extends Activity {
     private void capture(int wpm) {
         int rate = MorseDetector.RATE;
         int buffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException("Microphone permission is unavailable");
+        }
         AudioRecord recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(buffer, 2048));
         Thread session = Thread.currentThread();
@@ -312,7 +322,7 @@ public final class MorseActivity extends Activity {
         return offset;
     }
 
-    private static short[] tone(int length) {
+    static short[] tone(int length) {
         short[] samples = new short[length];
         for (int i = 0; i < length; i++) {
             double envelope = Math.min(1, Math.min(i, length - i - 1) / 80.0);

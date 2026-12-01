@@ -26,6 +26,7 @@ import java.util.*;
 public final class RadioActivity extends Activity {
     private static final String SERVICE = "org.nearbyatlas.radio.v1";
     private static final String ROSTER_PREFIX = "\u0000ATLAS_ROSTER_V1:";
+    private static final int MORSE_MAX_CHARS = 140;
     private static final int MAX_LINKS = 4;
     private static final int RATE = 16000, REQ_NEARBY = 10, REQ_MIC = 11;
     private final Map<String,String> peers = new LinkedHashMap<>();
@@ -33,21 +34,46 @@ public final class RadioActivity extends Activity {
     private final Set<String> connected = new LinkedHashSet<>(), pending = new HashSet<>();
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private ConnectionsClient client;
-    private LinearLayout root, roster, messagePanel;
+    private LinearLayout root, roster, messagePanel, morsePanel;
+    private Button morseTab, morseDecode, morseClear;
+    private ImageButton morseLoop;
+    private volatile int decodeGeneration;
+    private EditText morseDraft;
+    private TextView morseReadout, morseState;
+    private View morseSpacer;
+    private boolean morseDetected;
+    private String morseSource = "";
+    private final Map<Long, StringBuilder> decodedStreams = new java.util.concurrent.ConcurrentHashMap<>();
+    private final MorseHistory morseHistory = new MorseHistory();
+    private volatile boolean decodingMorse, loopingMorse;
+    private boolean transmittingMorse;
+    private volatile int morseSpeed = 15;
+    private ScrollView historyScroll;
+    private static final class IncomingAudio {
+        final String station;
+        final Payload payload;
+
+        IncomingAudio(String station, Payload payload) {
+            this.station = station;
+            this.payload = payload;
+        }
+    }
+
+    private final Map<Long, IncomingAudio> incomingAudio = new java.util.concurrent.ConcurrentHashMap<>();
     private TextView status, hint, history, radioLed, unreadIndicator;
     private EditText message;
-    private Button talk, send, host, scan, messages, moreLinks, leave;
+    private Button talk, send, host, scan, messages, moreLinks, leave, morseSend;
     private TextView pttUp, pttOff, pttDown;
     private VolumeLever volumeLever;
     private int unreadMessages;
+    private String rosterSignature = "";
     private Dialog disconnectDialog;
     private String disconnectTarget;
     private Dialog peerDialog;
     private boolean active, hosting, locked, micRecording;
     private String alias, hostPin = "";
-    private volatile boolean talking, listening;
+    private volatile boolean talking;
     private volatile PipedOutputStream outgoing;
-    private volatile Payload incoming;
     private Thread captureThread;
     private float downY;
     private boolean gestureLocked;
@@ -70,7 +96,10 @@ public final class RadioActivity extends Activity {
         ScrollView faceScroll = new ScrollView(this);
         faceScroll.setFillViewport(true);
         faceScroll.setPadding(dp(7), dp(12), dp(7), dp(12));
-        root.addView(faceScroll, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout faceColumn = new LinearLayout(this);
+        faceColumn.setOrientation(LinearLayout.VERTICAL);
+        faceColumn.addView(faceScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(faceColumn, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout face = new LinearLayout(this);
         face.setOrientation(LinearLayout.VERTICAL);
@@ -128,6 +157,8 @@ public final class RadioActivity extends Activity {
         status = label("");
         status.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
         status.setTextSize(17); status.setGravity(Gravity.CENTER);
+        status.setSingleLine(true);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setTextColor(0xff2e2116);
         status.setPadding(dp(12), dp(10), dp(12), dp(10));
         status.setBackgroundResource(R.drawable.field_lcd);
@@ -222,17 +253,44 @@ public final class RadioActivity extends Activity {
         messages = action("Messages");
         messages.setOnClickListener(v -> {
             boolean show = messagePanel.getVisibility() != View.VISIBLE;
+            if (show) {
+                morsePanel.setVisibility(View.GONE);
+                dismissEditor(morseDraft);
+            }
             messagePanel.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (show) unreadMessages = 0;
+            if (show) {
+                unreadMessages = 0;
+                scrollHistoryToEnd();
+            }
             renderMessages();
-            if (show) faceScroll.post(() -> faceScroll.smoothScrollTo(0, face.getHeight()));
+            if (!show && message.hasFocus()) {
+                getSystemService(android.view.inputmethod.InputMethodManager.class)
+                        .hideSoftInputFromWindow(message.getWindowToken(), 0);
+                message.clearFocus();
+            }
         });
-        addSpaced(transmitPanel, messages, 12);
-        transmitPanel.addView(messagePanel);
+        LinearLayout tools = row();
+        morseTab = action("Morse");
+        morseTab.setOnClickListener(v -> {
+            boolean show = morsePanel.getVisibility() != View.VISIBLE;
+            morsePanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) messagePanel.setVisibility(View.GONE);
+            dismissEditor(show ? message : morseDraft);
+            renderMessages();
+        });
+        tools.addView(messages, new LinearLayout.LayoutParams(0, dp(48), 1));
+        LinearLayout.LayoutParams morseTabSize = new LinearLayout.LayoutParams(0, dp(48), 1);
+        morseTabSize.setMarginStart(dp(6));
+        tools.addView(morseTab, morseTabSize);
+        addSpaced(transmitPanel, tools, 6);
+        messagePanel.setPadding(dp(7), dp(4), dp(7), 0);
+        messagePanel.setBackground(GlassPanel.surface(this, dark() ? 0xff2e352a : 0xfff1e5cc,
+                dark() ? 0xff626a57 : 0xffb3a17f, 6));
+        root.addView(messagePanel, new LinearLayout.LayoutParams(-1, -2));
 
         history = label("");
         history.setTextColor(ink());
-        ScrollView historyScroll = new ScrollView(this);
+        historyScroll = new ScrollView(this);
         historyScroll.addView(history);
         messagePanel.addView(historyScroll, new LinearLayout.LayoutParams(-1, dp(108)));
 
@@ -244,17 +302,82 @@ public final class RadioActivity extends Activity {
         composer.addView(message, new LinearLayout.LayoutParams(0, dp(48), 1));
         send = action("Send");
         send.setOnClickListener(v -> sendText());
-        composer.addView(send);
+        LinearLayout.LayoutParams sendSize = new LinearLayout.LayoutParams(-2, dp(48));
+        sendSize.setMarginStart(dp(6));
+        composer.addView(send, sendSize);
         messagePanel.addView(composer);
+        message.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        message.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEND) return false;
+            sendText();
+            return true;
+        });
+        morsePanel = createMorsePanel();
+        root.addView(morsePanel, new LinearLayout.LayoutParams(-1, -2));
+        final boolean[] compact = {false};
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            int available = root.getHeight() - root.getPaddingTop() - root.getPaddingBottom();
+            boolean dockOpen = messagePanel.getVisibility() == View.VISIBLE
+                    || morsePanel.getVisibility() == View.VISIBLE;
+            int width = root.getWidth() - root.getPaddingLeft() - root.getPaddingRight();
+            boolean sideDock = dockOpen && width >= dp(704)
+                    && getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            int dockWidth = Math.min(dp(292), Math.max(dp(248), width - dp(456)));
+            int flow = sideDock ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+            if (root.getOrientation() != flow || (sideDock && messagePanel.getLayoutParams().width != dockWidth)) {
+                root.setOrientation(flow);
+                faceColumn.setLayoutParams(sideDock ? new LinearLayout.LayoutParams(0, -1, 1)
+                        : new LinearLayout.LayoutParams(-1, 0, 1));
+                for (LinearLayout dock : new LinearLayout[]{messagePanel, morsePanel}) {
+                    LinearLayout.LayoutParams size = sideDock
+                            ? new LinearLayout.LayoutParams(dockWidth, -1)
+                            : new LinearLayout.LayoutParams(-1, -2);
+                    if (sideDock) size.setMarginStart(dp(6));
+                    dock.setLayoutParams(size);
+                    dock.setGravity(Gravity.TOP);
+                    morseSpacer.setVisibility(sideDock ? View.VISIBLE : View.GONE);
+                }
+            }
+            android.view.WindowInsets insets = root.getRootWindowInsets();
+            boolean keyboardOpen = android.os.Build.VERSION.SDK_INT >= 30 && insets != null
+                    && insets.isVisible(android.view.WindowInsets.Type.ime());
+            boolean shortDock = dockOpen && (keyboardOpen || available < dp(520));
+            if (compact[0] != shortDock) {
+                compact[0] = shortDock;
+                ((LinearLayout) tools.getParent()).removeView(tools);
+                if (shortDock) {
+                    LinearLayout.LayoutParams tabStrip = new LinearLayout.LayoutParams(-1, -2);
+                    tabStrip.setMarginStart(dp(7));
+                    tabStrip.setMarginEnd(dp(7));
+                    tabStrip.bottomMargin = dp(4);
+                    faceColumn.addView(tools, tabStrip);
+                } else {
+                    addSpaced(transmitPanel, tools, 6);
+                }
+                talk.setMinHeight(dp(shortDock ? 48 : 88));
+                face.setPadding(dp(16), dp(shortDock ? 4 : 18), dp(16), dp(shortDock ? 4 : 18));
+                faceScroll.setPadding(dp(7), dp(shortDock ? 0 : 12), dp(7), dp(shortDock ? 0 : 12));
+                volumeTitle.setVisibility(shortDock ? View.GONE : View.VISIBLE);
+                boolean wide = controls.getOrientation() == LinearLayout.HORIZONTAL;
+                selector.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(shortDock ? 48 : wide ? 78 : 96)));
+            }
+            int historyHeight = sideDock ? Math.max(0, available - dp(52))
+                    : Math.min(dp(108), Math.max(0, (available - dp(220)) / 3));
+            if (historyScroll.getLayoutParams().height != historyHeight) {
+                historyScroll.setLayoutParams(new LinearLayout.LayoutParams(-1, historyHeight));
+            }
+        });
         controls.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            boolean wide = right - left >= dp(520);
+            boolean wide = right - left >= dp(root.getOrientation() == LinearLayout.HORIZONTAL ? 400 : 520);
             int orientation = wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
             if (controls.getOrientation() == orientation) return;
             controls.setOrientation(orientation);
             volumeTitle.setPadding(dp(8), wide ? dp(2) : dp(10), dp(8), wide ? dp(2) : dp(10));
-            selector.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(wide ? 78 : 96)));
-            linkPanel.setLayoutParams(new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 2 : 0));
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 3 : 0);
+            selector.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(compact[0] ? 48 : wide ? 78 : 96)));
+            linkPanel.setLayoutParams(new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0);
             size.setMarginStart(wide ? dp(16) : 0);
             transmitPanel.setLayoutParams(size);
             grille.setVisibility(wide || !connected.isEmpty() ? View.GONE : View.VISIBLE);
@@ -262,7 +385,7 @@ public final class RadioActivity extends Activity {
             if (wide) {
                 linkPanel.addView(hardware, new LinearLayout.LayoutParams(-1, -2));
             } else {
-                transmitPanel.addView(hardware, transmitPanel.indexOfChild(messages),
+                transmitPanel.addView(hardware, transmitPanel.indexOfChild(tools),
                         new LinearLayout.LayoutParams(-1, -2));
             }
         });
@@ -312,6 +435,11 @@ public final class RadioActivity extends Activity {
     private void keyStyle(Button key, boolean enabled, int fill) {
         key.setEnabled(enabled);
         key.setTextColor(dark() ? (enabled ? 0xfff0e9ce : 0xffa5a7a1) : (enabled ? 0xff3c2e20 : 0xff635647));
+        keySurface(key, enabled, fill);
+    }
+
+    private void keySurface(View key, boolean enabled, int fill) {
+        key.setEnabled(enabled);
         int edge = dark() ? (enabled ? 0xff858777 : 0xff595c57) : 0xffa6a18b;
         key.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x33ffffff),
@@ -345,13 +473,29 @@ public final class RadioActivity extends Activity {
         }
         hosting=asHost;active=true;alias="ATLAS-"+UUID.randomUUID().toString().substring(0,4).toUpperCase(Locale.ROOT);
         if (hosting) client.startAdvertising(alias,SERVICE,connections,new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
-                .addOnFailureListener(e->{radioEvent("HOST RADIO ERROR · "+e.getMessage());render();});
+                .addOnFailureListener(e -> radioStartFailed("Could not start hosting"));
         else client.startDiscovery(SERVICE,new EndpointDiscoveryCallback(){
             @Override public void onEndpointFound(String id,DiscoveredEndpointInfo info){peers.put(id,info.getEndpointName());render();}
             @Override public void onEndpointLost(String id){if(!connected.contains(id)&&!pending.contains(id))peers.remove(id);render();}
         },new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
-                .addOnFailureListener(e->{radioEvent("SCAN ERROR · "+e.getMessage());render();});
+                .addOnFailureListener(e -> radioStartFailed("Could not find radios"));
         radioEvent((hosting?"HOST":"SCANNER")+" ACTIVE · "+alias+" · DIRECT NEARBY RADIO");render();
+    }
+
+    private void acceptPeer(String id, String label) {
+        client.acceptConnection(id, payloads).addOnFailureListener(error -> {
+            pending.remove(id);
+            client.rejectConnection(id);
+            radioEvent(label + " · " + error.getMessage());
+            render();
+        });
+        render();
+    }
+
+    private void radioStartFailed(String reason) {
+        if (!active) return;
+        endSession();
+        Toast.makeText(this, reason + ". Try again.", Toast.LENGTH_SHORT).show();
     }
 
     private final ConnectionLifecycleCallback connections=new ConnectionLifecycleCallback(){
@@ -369,7 +513,7 @@ public final class RadioActivity extends Activity {
                 else showPinEntry(id,info.getEndpointName(),hostPin);
             }else{
                 // The host is the authority for an optional PIN; guests never invent or request one.
-                client.acceptConnection(id,payloads).addOnFailureListener(e->radioEvent("ACCEPT ERROR · "+e.getMessage()));render();
+                acceptPeer(id, "GUEST ACCEPT ERROR");
             }
         }
         @Override public void onConnectionResult(String id, ConnectionResolution result) {
@@ -396,12 +540,12 @@ public final class RadioActivity extends Activity {
         if (wasConnected) {
             if (hosting) publishRoster();
             else channelMembers.clear();
+            peers.remove(id);
+        }
+        for (IncomingAudio stream : incomingAudio.values()) {
+            if (stream.station.equals(id)) stopReceiving(stream);
         }
         if (connected.isEmpty()) {
-            if (incoming != null) {
-                client.cancelPayload(incoming.getId());
-                incoming.close();
-            }
             stopTransmit();
         } else render();
     }
@@ -492,16 +636,16 @@ public final class RadioActivity extends Activity {
             case MotionEvent.ACTION_DOWN:if(locked){unlockChannel();return true;}downY=e.getRawY();gestureLocked=false;startTransmit();return true;
             case MotionEvent.ACTION_MOVE:if(talking&&!locked&&!gestureLocked&&e.getRawY()-downY>dp(64)){gestureLocked=true;locked=true;hint.setText("CHANNEL LOCKED OPEN  ·  TAP TO CLOSE");render();}return true;
             case MotionEvent.ACTION_UP:
-                if (!locked) stopTransmit();
+                if (!locked && !transmittingMorse) stopTransmit();
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                stopTransmit();
+                if (!transmittingMorse) stopTransmit();
                 return true;
             default:return true;
         }
     }
     private void startTransmit(){
-        if(!active||connected.isEmpty()||talking||listening||(captureThread!=null&&captureThread.isAlive()))return;
+        if(!active||connected.isEmpty()||talking||(captureThread!=null&&captureThread.isAlive()))return;
         if (!permissionsGranted(REQ_MIC)) {
             requestPermissions(REQ_MIC);
             return;
@@ -519,6 +663,7 @@ public final class RadioActivity extends Activity {
         locked = false;
         gestureLocked = false;
         talking = false;
+        transmittingMorse = false;
         micRecording = false;
         PipedOutputStream stream = outgoing;
         outgoing = null;
@@ -529,13 +674,167 @@ public final class RadioActivity extends Activity {
     }
     private void unlockChannel(){locked=false;gestureLocked=false;stopTransmit();hint.setText("HOLD TO TALK  ·  DRAG DOWN TO LOCK OPEN CHANNEL");radioEvent("CHANNEL LOCK RELEASED");render();}
 
-    private void capture(PipedOutputStream out){AudioRecord mic=null;try(PipedOutputStream stream=out){int minimum=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(2048,minimum));if(!talking)return;mic.startRecording();if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("mic unavailable");runOnUiThread(()->{if(talking&&outgoing==out){micRecording=true;render();}});byte[] frame=new byte[640];while(talking){int n=mic.read(frame,0,frame.length);if(n<=0||!talking)break;stream.write(frame,0,n);}}catch(IOException|RuntimeException e){if(talking)runOnUiThread(()->radioEvent("MIC STREAM INTERRUPTED"));}finally{if(mic!=null)mic.release();runOnUiThread(()->{if(outgoing==out){locked=false;stopTransmit();hint.setText("HOLD TO TALK  ·  DRAG DOWN TO LOCK OPEN CHANNEL");}});}}
+    private void capture(PipedOutputStream out){AudioRecord mic=null;try(PipedOutputStream stream=out){int minimum=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException("Microphone permission is unavailable");
+        }
+        mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(2048,minimum));if(!talking)return;mic.startRecording();if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("mic unavailable");runOnUiThread(()->{if(talking&&outgoing==out){micRecording=true;render();}});byte[] frame=new byte[640];while(talking){int n=mic.read(frame,0,frame.length);if(n<=0||!talking)break;stream.write(frame,0,n);}}catch(IOException|RuntimeException e){if(talking)runOnUiThread(()->radioEvent("MIC STREAM INTERRUPTED"));}finally{if(mic!=null)mic.release();runOnUiThread(()->{if(outgoing==out){locked=false;stopTransmit();hint.setText("HOLD TO TALK  ·  DRAG DOWN TO LOCK OPEN CHANNEL");}});}}
 
     private final PayloadCallback payloads=new PayloadCallback(){
-        @Override public void onPayloadReceived(String id,Payload payload){if(!active||!connected.contains(id)){payload.close();return;}if(payload.getType()==Payload.Type.BYTES){byte[] b=payload.asBytes();if (b != null && b.length <= 8000 && !readRoster(b)) receiveMessage(id, b);payload.close();}else if(payload.getType()==Payload.Type.STREAM&&!talking&&!listening){listening=true;incoming=payload;render();new Thread(()->play(payload),"atlas-play").start();}else{client.cancelPayload(payload.getId());payload.close();}}
-        @Override public void onPayloadTransferUpdate(String id,PayloadTransferUpdate u){if(u.getStatus()==PayloadTransferUpdate.Status.SUCCESS)radioEvent("DELIVERED · "+peers.getOrDefault(id,"PEER"));else if(u.getStatus()==PayloadTransferUpdate.Status.FAILURE)radioEvent("DELIVERY FAILED · "+peers.getOrDefault(id,"PEER"));}
+        @Override public void onPayloadReceived(String id, Payload payload) {
+            if (!active || !connected.contains(id)) {
+                if (payload.getType() == Payload.Type.STREAM) client.cancelPayload(payload.getId());
+                payload.close();
+                return;
+            }
+            if (payload.getType() == Payload.Type.BYTES) {
+                byte[] bytes = payload.asBytes();
+                if (bytes != null && bytes.length <= 8000 && !readRoster(bytes)) receiveMessage(id, bytes);
+                payload.close();
+                return;
+            }
+            if (payload.getType() != Payload.Type.STREAM || incomingAudio.size() >= MAX_LINKS) {
+                client.cancelPayload(payload.getId());
+                payload.close();
+                return;
+            }
+            IncomingAudio stream = new IncomingAudio(id, payload);
+            incomingAudio.put(payload.getId(), stream);
+            decodedStreams.put(payload.getId(), new StringBuilder());
+            if (!decodingMorse) morseReadout.setText("—");
+            render();
+            PipedOutputStream relay = relayAudio(id);
+            new Thread(() -> play(stream, relay), "atlas-play-" + payload.getId()).start();
+        }
+
+        @Override public void onPayloadTransferUpdate(String id, PayloadTransferUpdate update) {
+            int status = update.getStatus();
+            if (status == PayloadTransferUpdate.Status.SUCCESS) {
+                radioEvent("DELIVERED · " + peers.getOrDefault(id, "PEER"));
+            } else if (status == PayloadTransferUpdate.Status.FAILURE
+                    || status == PayloadTransferUpdate.Status.CANCELED) {
+                IncomingAudio receiving = incomingAudio.get(update.getPayloadId());
+                if (receiving != null) stopReceiving(receiving);
+                if (status == PayloadTransferUpdate.Status.FAILURE) {
+                    radioEvent("DELIVERY FAILED · " + peers.getOrDefault(id, "PEER"));
+                }
+            }
+        }
     };
-    private void play(Payload payload){AudioTrack track=null;try(InputStream src=payload.asStream().asInputStream()){int min=AudioTrack.getMinBufferSize(RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);track=new AudioTrack(AudioManager.STREAM_MUSIC,RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(2048,min),AudioTrack.MODE_STREAM);track.play();byte[] b=new byte[640];int n;while(listening&&(n=src.read(b))>0)if(track.write(b,0,n)<0)break;}catch(IOException|RuntimeException ignored){}finally{if(track!=null)track.release();payload.close();runOnUiThread(()->{incoming=null;listening=false;render();});}}
+    private PipedOutputStream relayAudio(String sender) {
+        if (!hosting || connected.size() < 2) return null;
+        List<String> listeners = new ArrayList<>(connected);
+        listeners.remove(sender);
+        try {
+            PipedInputStream input = new PipedInputStream(32768);
+            PipedOutputStream output = new PipedOutputStream(input);
+            client.sendPayload(listeners, Payload.fromStream(input))
+                    .addOnFailureListener(error -> closeRelay(output));
+            return output;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private static void closeRelay(PipedOutputStream relay) {
+        if (relay == null) return;
+        try { relay.close(); } catch (IOException ignored) {}
+    }
+
+    private void play(IncomingAudio stream, PipedOutputStream relay) {
+        Payload payload = stream.payload;
+        long payloadId = payload.getId();
+        AudioTrack track = null;
+        StringBuilder decoded = decodedStreams.computeIfAbsent(payloadId, ignored -> new StringBuilder());
+        MorseDetector detector = null;
+        int generation = -1;
+        boolean completed = false;
+        try (InputStream source = payload.asStream().asInputStream()) {
+            int min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT);
+            track = new AudioTrack(AudioManager.STREAM_MUSIC, RATE, AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 640), AudioTrack.MODE_STREAM);
+            track.play();
+            short[] samples = new short[MorseDetector.FRAME];
+            DataInputStream pcm = new DataInputStream(source);
+            byte[] frame = new byte[samples.length * 2];
+            while (incomingAudio.get(payloadId) == stream) {
+                int count = readPcmFrame(pcm, frame);
+                if (count < 2) { completed = true; break; }
+                count &= ~1;
+                if (generation != decodeGeneration) {
+                    generation = decodeGeneration;
+                    int epoch = generation;
+                    decoded.setLength(0);
+                    detector = decodingMorse ? new MorseDetector(morseSpeed, fragment -> {
+                        decoded.append(fragment);
+                        if (decoded.length() > MORSE_MAX_CHARS) {
+                            decoded.delete(0, decoded.length() - MORSE_MAX_CHARS);
+                        }
+                        runOnUiThread(() -> {
+                            if (incomingAudio.get(payloadId) != stream || epoch != decodeGeneration) return;
+                            morseDetected = true;
+                            morseSource = stream.station;
+                            updateMorseReadout();
+                            morseClear.setEnabled(!decodedStreams.isEmpty());
+                            renderMorseState();
+                        });
+                    }) : null;
+                }
+                if (detector != null) {
+                    Arrays.fill(samples, (short) 0);
+                    for (int i = 0; i < count / 2; i++) {
+                        samples[i] = (short) ((frame[i * 2] & 255) | frame[i * 2 + 1] << 8);
+                    }
+                    detector.accept(samples);
+                }
+                if (relay != null) {
+                    try {
+                        relay.write(frame, 0, count);
+                    } catch (IOException ignored) {
+                        closeRelay(relay);
+                        relay = null;
+                    }
+                }
+                if (track.write(frame, 0, count) < 0) break;
+            }
+        } catch (IOException | RuntimeException ignored) {
+        } finally {
+            closeRelay(relay);
+            if (track != null) {
+                try {
+                    if (completed) track.stop();
+                } catch (IllegalStateException ignored) {
+                } finally {
+                    track.release();
+                }
+            }
+            payload.close();
+            if (detector != null && completed) detector.finishLetter();
+            int finalGeneration = generation;
+            runOnUiThread(() -> {
+                if (!incomingAudio.remove(payloadId, stream)) return;
+                String finalText = decoded.toString();
+                decodedStreams.remove(payloadId);
+                if (finalText.length() > 0) morseHistory.add(stream.station, finalText);
+                updateMorseReadout();
+                morseClear.setEnabled(!decodedStreams.isEmpty() || morseHistory.hasEntries());
+                render();
+                String message = finalText.trim();
+                if (active && decodingMorse && finalGeneration == decodeGeneration && !message.isEmpty()) showIncomingMessage(
+                        peers.getOrDefault(stream.station, "Radio") + " · Morse", message);
+            });
+        }
+    }
+
+    private static int readPcmFrame(InputStream input, byte[] frame) throws IOException {
+        int count = 0;
+        while (count < frame.length) {
+            int read = input.read(frame, count, frame.length - count);
+            if (read < 0) break;
+            count += read;
+        }
+        return count;
+    }
 
     private void publishRoster() {
         for (String guest : connected) {
@@ -568,6 +867,266 @@ public final class RadioActivity extends Activity {
         return true;
     }
 
+    private void dismissEditor(EditText editor) {
+        if (!editor.hasFocus()) return;
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(editor.getWindowToken(), 0);
+        editor.clearFocus();
+    }
+
+    private LinearLayout createMorsePanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(7), dp(4), dp(7), 0);
+        panel.setBackground(GlassPanel.surface(this, dark() ? 0xff2e352a : 0xfff1e5cc,
+                dark() ? 0xff626a57 : 0xffb3a17f, 6));
+        panel.setVisibility(View.GONE);
+
+        LinearLayout display = new LinearLayout(this);
+        display.setOrientation(LinearLayout.VERTICAL);
+        display.setBackgroundResource(R.drawable.field_lcd);
+        display.setPadding(dp(8), dp(3), dp(8), dp(3));
+        morseState = new TextView(this);
+        morseState.setTextColor(0xff3e3122);
+        morseState.setTextSize(11);
+        morseState.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        morseState.setSingleLine();
+        morseState.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        morseState.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        display.addView(morseState);
+        morseReadout = new TextView(this);
+        morseReadout.setTextColor(0xff2e2116);
+        morseReadout.setTextSize(18);
+        morseReadout.setTypeface(android.graphics.Typeface.MONOSPACE);
+        morseReadout.setTextIsSelectable(true);
+        morseReadout.setMaxLines(2);
+        morseReadout.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        morseReadout.setText("—");
+        display.addView(morseReadout);
+        LinearLayout readoutRow = row();
+        readoutRow.addView(display, new LinearLayout.LayoutParams(0, -2, 1));
+        morseClear = action("Clear");
+        morseClear.setContentDescription("Clear decoded Morse");
+        keyStyle(morseClear, true, 0xff474c43);
+        morseClear.setEnabled(false);
+        morseClear.setOnClickListener(v -> {
+            decodeGeneration++;
+            morseDetected = false;
+            morseReadout.setText("—");
+            for (StringBuilder buffer : decodedStreams.values()) buffer.setLength(0);
+            decodedStreams.clear();
+            morseHistory.clear();
+            morseSource = "";
+            morseClear.setEnabled(false);
+            renderMorseState();
+        });
+        LinearLayout.LayoutParams clearSize = new LinearLayout.LayoutParams(-2, dp(48));
+        clearSize.setMarginStart(dp(6));
+        readoutRow.addView(morseClear, clearSize);
+        panel.addView(readoutRow);
+        morseSpacer = new Space(this);
+        morseSpacer.setVisibility(View.GONE);
+        panel.addView(morseSpacer, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        LinearLayout settings = row();
+        morseDecode = action("Decode off");
+        morseDecode.setOnClickListener(v -> {
+            decodingMorse = !decodingMorse;
+            decodeGeneration++;
+            if (!decodingMorse) morseDetected = false;
+            render();
+        });
+        Button speed = action("15 WPM");
+        speed.setOnClickListener(v -> {
+            morseSpeed = morseSpeed == 25 ? 10 : morseSpeed + 5;
+            decodeGeneration++;
+            morseDetected = false;
+            renderMorseState();
+            speed.setText(morseSpeed + " WPM");
+        });
+        keyStyle(speed, true, 0xff474c43);
+        morseLoop = new ImageButton(this);
+        morseLoop.setImageResource(R.drawable.ic_morse_repeat);
+        morseLoop.setContentDescription("Repeat Morse transmission");
+        morseLoop.setScaleType(ImageView.ScaleType.CENTER);
+        morseLoop.setOnClickListener(v -> {
+            loopingMorse = !loopingMorse;
+            render();
+        });
+        for (View setting : new View[]{morseDecode, speed, morseLoop}) {
+            LinearLayout.LayoutParams size = setting == morseLoop
+                    ? new LinearLayout.LayoutParams(dp(52), dp(48))
+                    : new LinearLayout.LayoutParams(0, dp(48), 1);
+            size.setMarginEnd(setting == morseLoop ? 0 : dp(4));
+            settings.addView(setting, size);
+        }
+        addSpaced(panel, settings, 4);
+
+        LinearLayout composer = row();
+        morseDraft = new EditText(this);
+        morseDraft.setSingleLine(true);
+        morseDraft.setHint("Message to signal");
+        morseDraft.setTextColor(ink());
+        morseDraft.setHintTextColor(ink());
+        morseDraft.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(MORSE_MAX_CHARS)});
+        morseDraft.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        composer.addView(morseDraft, new LinearLayout.LayoutParams(0, dp(48), 1));
+        morseSend = action("Send Morse");
+        morseSend.setOnClickListener(v -> {
+            if (transmittingMorse) {
+                stopTransmit();
+                return;
+            }
+            if (connected.isEmpty() || talking) return;
+            try {
+                List<String> symbols = MorseCode.encode(morseDraft.getText().toString());
+                if (symbols.isEmpty()) throw new IllegalArgumentException("Enter text to encode.");
+                dismissEditor(morseDraft);
+                transmitMorse(symbols);
+            } catch (IllegalArgumentException ex) {
+                morseDraft.setError(ex.getMessage());
+            }
+        });
+        LinearLayout.LayoutParams sendSize = new LinearLayout.LayoutParams(-2, dp(48));
+        sendSize.setMarginStart(dp(6));
+        composer.addView(morseSend, sendSize);
+        panel.addView(composer);
+        return panel;
+    }
+
+    private static final class MorseHistory {
+        private final LinkedHashMap<String, String> completed = new LinkedHashMap<>();
+
+        synchronized void add(String station, String text) {
+            completed.merge(station, text, (previous, next) -> previous + " " + next);
+            while (completed.size() > MAX_LINKS) {
+                completed.remove(completed.keySet().iterator().next());
+            }
+        }
+
+        synchronized boolean hasEntries() { return !completed.isEmpty(); }
+        synchronized void clear() { completed.clear(); }
+
+        synchronized String display(boolean activeStreams, Map<String, String> activeText) {
+            List<String> lines = new ArrayList<>();
+            for (Map.Entry<String, String> item : completed.entrySet()) {
+                lines.add(item.getKey() + ": " + item.getValue());
+            }
+            for (Map.Entry<String, String> item : activeText.entrySet()) {
+                if (!item.getValue().isEmpty()) lines.add(item.getKey() + ": " + item.getValue() + " …");
+            }
+            if (lines.isEmpty()) return activeStreams ? "Listening for Morse…" : "—";
+            return String.join("  |  ", lines);
+        }
+    }
+
+    private void updateMorseReadout() {
+        Map<String, String> activeText = new LinkedHashMap<>();
+        long latest = -1;
+        String latestStation = "";
+        for (Map.Entry<Long, IncomingAudio> entry : incomingAudio.entrySet()) {
+            StringBuilder buffer = decodedStreams.get(entry.getKey());
+            String text = buffer == null ? "" : buffer.toString();
+            String station = peers.getOrDefault(entry.getValue().station, "Radio");
+            activeText.merge(station, text, (first, next) -> first.isEmpty() ? next : next.isEmpty() ? first : first + " " + next);
+            if (entry.getKey() > latest) {
+                latest = entry.getKey();
+                latestStation = entry.getValue().station;
+            }
+        }
+        morseSource = latestStation;
+        morseReadout.setText(morseHistory.display(!incomingAudio.isEmpty(), activeText));
+    }
+
+    private void renderMorseState() {
+        boolean listening = !incomingAudio.isEmpty();
+        String state;
+        if (transmittingMorse && listening) state = "TX MORSE  +  RX AUDIO";
+        else if (transmittingMorse) state = loopingMorse ? "TX  ·  REPEATING TONES" : "TX  ·  SENDING TONES";
+        else if (connected.isEmpty()) state = "LINK A RADIO TO TRANSMIT";
+        else if (listening && !decodingMorse) state = "RX  ·  AUDIO ONLY";
+        else if (listening && morseDetected) state = "RX  ·  DECODING MORSE";
+        else if (listening) state = "RX  ·  LISTENING FOR TONES";
+        else if (talking) state = "CHANNEL BUSY  ·  VOICE TX";
+        else if (decodingMorse) state = "RX READY  ·  WAITING FOR AUDIO";
+        else state = "READY TO TRANSMIT";
+        if (!state.contentEquals(morseState.getText())) morseState.setText(state);
+    }
+
+    private void transmitMorse(List<String> symbols) {
+        int unit = RATE * 12 / (morseSpeed * 10);
+        try {
+            PipedInputStream input = new PipedInputStream(32768);
+            PipedOutputStream output = new PipedOutputStream(input);
+            outgoing = output;
+            talking = true;
+            transmittingMorse = true;
+            micRecording = true;
+            Payload payload = Payload.fromStream(input);
+            client.sendPayload(new ArrayList<>(connected), payload)
+                    .addOnFailureListener(error -> {
+                        if (outgoing == output) stopTransmit();
+                        Toast.makeText(this, "Morse audio could not be sent", Toast.LENGTH_SHORT).show();
+                    });
+            new Thread(() -> writeMorse(symbols, unit, output), "atlas-morse").start();
+            render();
+        } catch (IOException error) {
+            Toast.makeText(this, "Morse audio could not start", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void writeMorse(List<String> symbols, int unit, PipedOutputStream output) {
+        byte[] dot = littleEndian(MorseActivity.tone(unit));
+        byte[] dash = littleEndian(MorseActivity.tone(3 * unit));
+        byte[] silence = new byte[14 * unit];
+        try (PipedOutputStream stream = output) {
+            do {
+                long start = android.os.SystemClock.elapsedRealtime();
+                int durationSamples = 7 * unit;
+                for (int i = 0; i < symbols.size(); i++) {
+                    String symbol = symbols.get(i);
+                    if (symbol.equals("/")) continue;
+                    for (int j = 0; j < symbol.length(); j++) {
+                        if (j > 0) {
+                            stream.write(silence, 0, 2 * unit);
+                            durationSamples += unit;
+                        }
+                        byte[] tone = symbol.charAt(j) == '.' ? dot : dash;
+                        stream.write(tone);
+                        durationSamples += tone.length / 2;
+                    }
+                    if (i + 1 < symbols.size()) {
+                        int gap = (symbols.get(i + 1).equals("/") ? 7 : 3) * unit;
+                        stream.write(silence, 0, 2 * gap);
+                        durationSamples += gap;
+                    }
+                }
+                stream.write(silence);
+                long next = start + durationSamples * 1000L / RATE;
+                while (loopingMorse && outgoing == output
+                        && android.os.SystemClock.elapsedRealtime() < next) {
+                    android.os.SystemClock.sleep(20);
+                }
+            } while (loopingMorse && outgoing == output);
+        } catch (IOException ignored) {
+        } finally {
+            runOnUiThread(() -> {
+                if (outgoing != output) return;
+                stopTransmit();
+            });
+        }
+    }
+
+    private byte[] littleEndian(short[] samples) {
+        byte[] pcm = new byte[samples.length * 2];
+        for (int i = 0; i < samples.length; i++) {
+            pcm[i * 2] = (byte) samples[i];
+            pcm[i * 2 + 1] = (byte) (samples[i] >>> 8);
+        }
+        return pcm;
+    }
+
     private void sendText() {
         String draft = message.getText().toString().trim();
         if (draft.isEmpty() || connected.isEmpty()) return;
@@ -585,15 +1144,19 @@ public final class RadioActivity extends Activity {
                     Toast.makeText(this, "Message could not be sent", Toast.LENGTH_SHORT).show();
                 });
     }
-    @Override public boolean onKeyDown(int key,KeyEvent e){if(key==volumeKey&&volumeKey!=0){if(e.getRepeatCount()==0)startTransmit();return true;}return super.onKeyDown(key,e);}
-    @Override public boolean onKeyUp(int key,KeyEvent e){if(key==volumeKey&&volumeKey!=0){if(!locked)stopTransmit();return true;}return super.onKeyUp(key,e);}
+    @Override public boolean onKeyDown(int key,KeyEvent e){if(!transmittingMorse&&key==volumeKey&&volumeKey!=0){if(e.getRepeatCount()==0)startTransmit();return true;}return super.onKeyDown(key,e);}
+    @Override public boolean onKeyUp(int key,KeyEvent e){if(!transmittingMorse&&key==volumeKey&&volumeKey!=0){if(!locked)stopTransmit();return true;}return super.onKeyUp(key,e);}
 
     private void render() {
         if (status == null) return;
         boolean linked = !connected.isEmpty();
         renderLed();
-        status.setText(talking ? (micRecording ? "TRANSMITTING" : "OPENING MIC")
-                : listening ? "RECEIVING"
+        int receivers = incomingAudio.size();
+        String rx = receivers > 1 ? "RX · " + receivers + " STREAMS" : "RECEIVING";
+        status.setText(transmittingMorse ? (receivers > 0 ? "MORSE TX + RX" : "MORSE TX")
+                : talking && receivers > 0 ? (receivers == 1 ? "TX + RX" : "TX + " + rx)
+                : talking ? (micRecording ? "TRANSMITTING" : "OPENING MIC")
+                : receivers > 0 ? rx
                 : linked ? (connected.size() == 1
                     ? peers.getOrDefault(connected.iterator().next(), "Radio linked")
                     : connected.size() + " radios linked")
@@ -604,8 +1167,17 @@ public final class RadioActivity extends Activity {
         keyStyle(host, !active, 0xff474c43);
         keyStyle(scan, !active, 0xff474c43);
         talk.setText(locked ? "Tap to close mic" : talking ? "Transmitting…" : "Hold to talk");
-        keyStyle(talk, active && linked && !listening,
+        keyStyle(talk, active && linked && !transmittingMorse,
                 locked || talking ? 0xff965538 : 0xff656e4a);
+        keyStyle(morseSend, transmittingMorse || (linked && !talking), 0xff656e4a);
+        morseSend.setText(transmittingMorse ? "Stop" : "Transmit");
+        renderMorseState();
+        morseDecode.setText(decodingMorse ? "Decode on" : "Decode off");
+        morseLoop.setSelected(loopingMorse);
+        if (android.os.Build.VERSION.SDK_INT >= 30) morseLoop.setStateDescription(loopingMorse ? "On" : "Off");
+        morseLoop.setColorFilter(loopingMorse && dark() ? 0xfff0e9ce : ink());
+        keyStyle(morseDecode, true, decodingMorse ? 0xff656e4a : 0xff474c43);
+        keySurface(morseLoop, true, loopingMorse ? 0xff656e4a : 0xff474c43);
         hint.setVisibility(linked ? View.VISIBLE : View.GONE);
         hint.setText(locked ? "Mic stays on until you tap" : "Hold and slide down to lock the mic");
         renderPttChoice();
@@ -620,6 +1192,12 @@ public final class RadioActivity extends Activity {
     }
 
     private void renderRoster() {
+        StringBuilder signature = new StringBuilder(hosting ? "H" : "G");
+        for (String id : connected) signature.append('|').append(id).append('=').append(peers.get(id));
+        if (!hosting) for (String name : channelMembers) signature.append('|').append(name);
+        for (String id : peers.keySet()) if (!connected.contains(id)) signature.append("?" ).append(id);
+        if (signature.toString().equals(rosterSignature)) return;
+        rosterSignature = signature.toString();
         roster.removeAllViews();
         LinearLayout pair = null;
         int shown = 0;
@@ -635,7 +1213,7 @@ public final class RadioActivity extends Activity {
             pair.addView(card, cell);
             shown++;
         }
-        if (shown % 2 == 1) pair.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+        if (shown > 1 && shown % 2 == 1) pair.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
         int extra = cards.size() - shown;
         leave.setVisibility(!hosting && !connected.isEmpty() ? View.VISIBLE : View.GONE);
         keyStyle(leave, true, 0xff795339);
@@ -663,6 +1241,9 @@ public final class RadioActivity extends Activity {
         TextView callSign = label(name);
         callSign.setPadding(dp(6), 0, dp(6), 0);
         callSign.setSingleLine(true);
+        callSign.setContentDescription(name);
+        callSign.setAutoSizeTextTypeUniformWithConfiguration(11, 14, 1,
+                android.util.TypedValue.COMPLEX_UNIT_SP);
         callSign.setEllipsize(android.text.TextUtils.TruncateAt.END);
         callSign.setGravity(Gravity.CENTER);
         callSign.setTextColor(ink());
@@ -743,7 +1324,11 @@ public final class RadioActivity extends Activity {
     }
 
     private void receiveMessage(String id, byte[] bytes) {
-        appendMessage(peers.getOrDefault(id, "Peer"), new String(bytes, StandardCharsets.UTF_8));
+        showIncomingMessage(peers.getOrDefault(id, "Peer"), new String(bytes, StandardCharsets.UTF_8));
+    }
+
+    private void showIncomingMessage(String sender, String text) {
+        appendMessage(sender, text);
         if (messagePanel.getVisibility() != View.VISIBLE) {
             unreadMessages++;
             messages.announceForAccessibility("New Intercom message");
@@ -755,9 +1340,17 @@ public final class RadioActivity extends Activity {
         unreadIndicator.setVisibility(unreadMessages == 0 ? View.GONE : View.VISIBLE);
         unreadIndicator.setText(unreadMessages + " NEW");
         unreadIndicator.setContentDescription(unreadMessages + " new Intercom messages. Open messages.");
-        messages.setText(messagePanel.getVisibility() == View.VISIBLE ? "Hide messages"
-                : unreadMessages == 0 ? "Messages" : "Messages  ·  " + unreadMessages + " NEW");
-        keyStyle(messages, true, unreadMessages == 0 ? 0xff474c43 : 0xff79582d);
+        styleToolTab(messages, messagePanel);
+        styleToolTab(morseTab, morsePanel);
+    }
+
+    private void styleToolTab(Button tab, View panel) {
+        boolean open = panel.getVisibility() == View.VISIBLE;
+        tab.setSelected(open);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            tab.setStateDescription(open ? "Open" : "Closed");
+        }
+        keyStyle(tab, true, open ? 0xff656e4a : 0xff474c43);
     }
 
     private void renderLed() {
@@ -779,7 +1372,12 @@ public final class RadioActivity extends Activity {
         android.util.Log.d("AtlasRadio", text);
     }
 
+    private void scrollHistoryToEnd() {
+        historyScroll.post(() -> historyScroll.scrollTo(0, history.getBottom()));
+    }
+
     private void appendMessage(String sender, String text) {
+        boolean follow = !historyScroll.canScrollVertically(1);
         if (history.length() > 0) history.append("\n");
         history.append(sender + "  ›  " + text);
         if (history.length() > 16000) {
@@ -787,6 +1385,7 @@ public final class RadioActivity extends Activity {
             int boundary = contents.indexOf('\n', contents.length() - 10000);
             if (boundary >= 0) history.setText(contents.substring(boundary + 1));
         }
+        if (follow && messagePanel.getVisibility() == View.VISIBLE) scrollHistoryToEnd();
     }
     private LinearLayout dialogPanel(String heading){LinearLayout p=GlassPanel.panel(this);p.addView(title(heading));return p;}
     private Dialog showDialog(View content){Dialog d=new Dialog(this);d.setContentView(content);Window w=d.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.55f);d.show();sizeDialog(d);return d;}
@@ -796,15 +1395,22 @@ public final class RadioActivity extends Activity {
         dialog.getWindow().setLayout(Math.min(dp(480), Math.max(dp(160), width - dp(32))), -2);
     }
 
+    private void stopReceiving(IncomingAudio stream) {
+        long id = stream.payload.getId();
+        if (!incomingAudio.remove(id, stream)) return;
+        decodedStreams.remove(id);
+        client.cancelPayload(id);
+        stream.payload.close();
+    }
+
     private void endSession() {
         active = false;
         locked = false;
         stopTransmit();
-        if (incoming != null) {
-            client.cancelPayload(incoming.getId());
-            incoming.close();
-            incoming = null;
-        }
+        for (IncomingAudio stream : incomingAudio.values()) stopReceiving(stream);
+        decodedStreams.clear();
+        morseHistory.clear();
+        morseSource = "";
         client.stopAdvertising();
         client.stopDiscovery();
         client.stopAllEndpoints();

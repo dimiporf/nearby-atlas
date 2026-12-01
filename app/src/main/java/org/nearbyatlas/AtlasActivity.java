@@ -23,6 +23,8 @@ public final class AtlasActivity extends Activity {
     private GeoJsonSource pinSource;
     private MapLibreMap map;
     private MapDownloads downloads;
+    private MapAreaPicker areaPicker;
+    private boolean areaPickerFirst;
     private TextView banner;
     private android.widget.ImageButton compass, recenter;
     private MapHeading heading;
@@ -35,6 +37,8 @@ public final class AtlasActivity extends Activity {
     private boolean mapTouched;
     private double pendingBearing = Double.NaN;
     private android.os.CancellationSignal locationRequest;
+    private static final int FIRST_MAP_LOCATION = 19;
+    private static final String DEFAULT_AREA_SET = "defaultAreaSet";
     private final java.util.Set<MapPanel> panels = new java.util.HashSet<>();
 
     void trackPanel(MapPanel panel, boolean shown) {
@@ -153,7 +157,14 @@ public final class AtlasActivity extends Activity {
                     .bearing(followHeading ? readCamera("mapBearing", 0) : 0).build());
             showMap(cached);
             applyHeadingMode();
-                map.addOnMapLongClickListener(position -> {
+            Bundle panelState = state == null ? null : state.getBundle("mapPanelState");
+            if (panelState != null) {
+                mapView.post(() -> restorePanel(panelState));
+            } else if ((state == null || state.getBundle("mapPanelState") == null)
+                    && !cached && !prefs.getBoolean(DEFAULT_AREA_SET, false)) {
+                mapView.post(this::startDefaultArea);
+            }
+            map.addOnMapLongClickListener(position -> {
                     if (pinSource == null) return false;
                     addPin(position);
                     return true;
@@ -211,13 +222,17 @@ public final class AtlasActivity extends Activity {
     private void openMenu() {
         if (map == null) return;
         String[] options = {"Download around my location", "Download around map center",
-                "Saved offline maps", "Online map"};
+                "Saved offline maps", "Online map", "Set area by city or coordinates"};
         MapPanel.choose(this, "Map tools", options, index -> {
             switch (index) {
                 case 0: locate(); break;
                 case 1: chooseRadius(map.getCameraPosition().target); break;
-                case 2: downloads.saved(region -> openOffline(region.getDefinition().getBounds().getCenter())); break;
+                case 2: downloads.saved(this::openOffline, this::downloadArea, bounds -> {
+                    if (canShowSetup() && getPreferences(MODE_PRIVATE).getBoolean("openOffline", false)
+                            && bounds.contains(map.getCameraPosition().target)) showMap(false);
+                }); break;
                 case 3: showMap(false); break;
+                case 4: chooseAreaCenter(false); break;
                 default: break;
             }
         });
@@ -319,16 +334,133 @@ public final class AtlasActivity extends Activity {
     }
 
     private void chooseRadius(LatLng center) {
-        MapPanel.choose(this, "Walking area", new String[]{"1 km radius", "2 km radius", "3 km radius"}, index -> {
-                    var network = getSystemService(android.net.ConnectivityManager.class);
-                    var capabilities = network.getNetworkCapabilities(network.getActiveNetwork());
-                    if (capabilities == null || !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                        Toast.makeText(this, "Connect to internet to download. Saved areas still work offline.", Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    MapLibre.setConnected(null);
-                    downloads.download(center, index + 1, () -> openOffline(center));
-                });
+        MapPanel.choose(this, "Walking area", new String[]{"1 km radius", "2 km radius", "3 km radius"},
+                index -> downloadArea(center, index + 1, () -> openOffline(center)));
+    }
+
+    private void downloadArea(LatLng center, int radius, Runnable ready) {
+        if (!downloads.supports(center, radius)) {
+            Toast.makeText(this, "This area crosses the supported map limits.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        var network = getSystemService(android.net.ConnectivityManager.class);
+        var capabilities = network.getNetworkCapabilities(network.getActiveNetwork());
+        if (capabilities == null || !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            Toast.makeText(this, "Connect to internet to download. Saved areas still work offline.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        MapLibre.setConnected(null);
+        downloads.download(center, radius, ready);
+    }
+
+    private void startDefaultArea() {
+        if (!canShowSetup()) return;
+        var prefs = getPreferences(MODE_PRIVATE);
+        if (prefs.contains("pendingAreaLat") && prefs.contains("pendingAreaLon")) {
+            useDefaultArea(new LatLng(Double.longBitsToDouble(prefs.getLong("pendingAreaLat", 0)),
+                    Double.longBitsToDouble(prefs.getLong("pendingAreaLon", 0))));
+            return;
+        }
+        var locations = getSystemService(android.location.LocationManager.class);
+        if (!locations.isLocationEnabled()) {
+            chooseAreaCenter(true);
+        } else if (!position.permitted()) {
+            requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION}, FIRST_MAP_LOCATION);
+        } else {
+            findDefaultArea(locations);
+        }
+    }
+
+    private boolean canShowSetup() {
+        return !isFinishing() && !isDestroyed() && map != null;
+    }
+
+    private void findDefaultArea(android.location.LocationManager locations) {
+        if (!canShowSetup()) return;
+        if (!position.permitted() || !locations.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) {
+            chooseAreaCenter(true);
+            return;
+        }
+        var fix = position.current();
+        if (fix == null) {
+            fix = locations.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER);
+            if (fix != null && (android.os.SystemClock.elapsedRealtimeNanos() - fix.getElapsedRealtimeNanos() > 120_000_000_000L || fix.getAccuracy() > 500)) {
+                fix = null;
+            }
+        }
+        if (fix != null) {
+            useDefaultArea(new LatLng(fix.getLatitude(), fix.getLongitude()));
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            chooseAreaCenter(true);
+            return;
+        }
+        var request = new android.os.CancellationSignal();
+        locationRequest = request;
+        MapPanel finding = new MapPanel(this, "Finding your first map");
+        Runnable manual = () -> {
+            if (request.isCanceled()) return;
+            request.cancel();
+            finding.dismiss();
+            if (canShowSetup()) chooseAreaCenter(true);
+        };
+        finding.action("Enter location", manual);
+        finding.setOnCancelListener(dialog -> manual.run());
+        finding.show();
+        mapView.postDelayed(manual, 8_000);
+        locations.getCurrentLocation(android.location.LocationManager.GPS_PROVIDER, request, getMainExecutor(), current -> {
+            if (request.isCanceled() || !canShowSetup()) return;
+            mapView.removeCallbacks(manual);
+            if (current == null) {
+                manual.run();
+            } else {
+                request.cancel();
+                finding.dismiss();
+                useDefaultArea(new LatLng(current.getLatitude(), current.getLongitude()));
+            }
+        });
+    }
+
+    private void useDefaultArea(LatLng center) {
+        if (!downloads.supports(center, 3)) {
+            chooseAreaCenter(true);
+            return;
+        }
+        map.setCameraPosition(new CameraPosition.Builder(map.getCameraPosition()).target(center).zoom(14).build());
+        getPreferences(MODE_PRIVATE).edit()
+                .putLong("pendingAreaLat", Double.doubleToLongBits(center.getLatitude()))
+                .putLong("pendingAreaLon", Double.doubleToLongBits(center.getLongitude())).apply();
+        saveCamera();
+        downloadArea(center, 3, () -> {
+            finishDefaultArea();
+            openOffline(center);
+        });
+    }
+
+    private void chooseAreaCenter(boolean first) {
+        chooseAreaCenter(first, null);
+    }
+
+    private void chooseAreaCenter(boolean first, Bundle state) {
+        if (!canShowSetup()) return;
+        areaPickerFirst = first;
+        areaPicker = new MapAreaPicker(this, first, center -> {
+            areaPicker = null;
+            if (first) useDefaultArea(center);
+            else chooseRadius(center);
+        }, () -> {
+            areaPicker = null;
+            if (first) finishDefaultArea();
+        });
+        if (state != null) areaPicker.restore(state);
+        areaPicker.show();
+    }
+
+    private void finishDefaultArea() {
+        getPreferences(MODE_PRIVATE).edit().remove("pendingAreaLat").remove("pendingAreaLon")
+                .putBoolean(DEFAULT_AREA_SET, true).apply();
     }
 
     private void locate() {
@@ -358,6 +490,12 @@ public final class AtlasActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
+        if (code == FIRST_MAP_LOCATION && canShowSetup()) {
+            if (position.permitted()) {
+                position.start();
+                findDefaultArea(getSystemService(android.location.LocationManager.class));
+            } else chooseAreaCenter(true);
+        }
         if (code == 9 && grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) locate();
         if (code == 12) { position.start(); refreshLocation(); }
     }
@@ -429,5 +567,55 @@ public final class AtlasActivity extends Activity {
         saveCamera();
         super.onSaveInstanceState(state);
         mapView.onSaveInstanceState(state);
+        Bundle pickerState = areaPicker == null ? null : areaPicker.snapshot();
+        if (pickerState != null) {
+            pickerState.putBoolean("first", areaPickerFirst);
+            state.putBundle("areaPicker", pickerState);
+        }
+        Bundle panelState = snapshotPanelState();
+        if (panelState != null) state.putBundle("mapPanelState", panelState);
+    }
+
+    private Bundle snapshotPanelState() {
+        if (areaPicker != null) {
+            Bundle pickerState = areaPicker.snapshot();
+            if (pickerState != null) {
+                pickerState.putString("type", "picker");
+                return pickerState;
+            }
+        }
+        MapPanel active = panels.stream().filter(MapPanel::isShowing).findFirst().orElse(null);
+        if (active == null) return null;
+        Bundle snapshot = new Bundle();
+        if (active.panelKind.equals("saved-area")) {
+            snapshot.putString("type", "saved");
+            snapshot.putDouble("lat", active.savedCenter.getLatitude());
+            snapshot.putDouble("lon", active.savedCenter.getLongitude());
+            snapshot.putString("radius", active.savedRadius);
+            return snapshot;
+        }
+        return null;
+    }
+
+    private void restorePanel(Bundle state) {
+        if (state == null || !canShowSetup()) return;
+        String type = state.getString("type", "picker");
+        if (type.equals("picker")) {
+            areaPickerFirst = state.getBoolean("first");
+            areaPicker = new MapAreaPicker(this, areaPickerFirst, center -> {
+                if (areaPickerFirst) useDefaultArea(center);
+                else chooseRadius(center);
+            }, () -> {
+                areaPicker = null;
+                if (areaPickerFirst) finishDefaultArea();
+            });
+            areaPicker.restore(state);
+            areaPicker.show();
+        } else if (type.equals("saved")) {
+            downloads.restoreSaved(this::openOffline, this::downloadArea, bounds -> {
+                if (canShowSetup() && getPreferences(MODE_PRIVATE).getBoolean("openOffline", false)
+                        && bounds.contains(map.getCameraPosition().target)) showMap(false);
+            }, state.getDouble("lat"), state.getDouble("lon"), state.getString("radius", ""));
+        }
     }
 }

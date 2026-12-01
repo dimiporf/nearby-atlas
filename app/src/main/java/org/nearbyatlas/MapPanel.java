@@ -15,23 +15,41 @@ final class MapPanel extends Dialog {
     final LinearLayout content;
     final int ink;
     final int muted;
+    final String panelKind;
+    org.maplibre.android.geometry.LatLng savedCenter;
+    String savedRadius;
     private final AtlasActivity activity;
+    private final int maxWidth;
 
     MapPanel(AtlasActivity activity, String title) {
+        this(activity, title, 460);
+    }
+
+    MapPanel(AtlasActivity activity, String title, int maxWidth) {
+        this(activity, title, maxWidth, "generic");
+    }
+
+    MapPanel(AtlasActivity activity, String title, int maxWidth, String panelKind) {
         super(activity);
+        this.maxWidth = maxWidth;
+        this.panelKind = panelKind;
         this.activity = activity;
         boolean dark = GlassPanel.dark(activity);
         ink = dark ? 0xffeee9d5 : 0xff362a1e;
         muted = dark ? 0xffc7c9b6 : 0xff5d4d3a;
         content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
+        content.setSaveEnabled(true);
         int pad = AtlasLayout.dp(activity, 16);
         content.setPadding(pad, pad, pad, pad);
         content.setBackground(new FieldCamo(activity, true, 8));
-        var heading = AtlasLayout.title(activity, title);
-        heading.setTextColor(ink);
-        content.addView(heading);
+        if (title != null) {
+            var heading = AtlasLayout.title(activity, title);
+            heading.setTextColor(ink);
+            content.addView(heading);
+        }
         ScrollView scroll = new ScrollView(activity);
+        scroll.setSaveEnabled(true);
         scroll.addView(content);
         setContentView(scroll);
     }
@@ -55,10 +73,11 @@ final class MapPanel extends Dialog {
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND |
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         window.setDimAmount(.5f);
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         super.show();
-        int available = Math.max(1, activity.getResources().getDisplayMetrics().widthPixels - AtlasLayout.dp(activity, 32));
-        window.setLayout(Math.min(AtlasLayout.dp(activity, 460), available), -2);
+        int available = Math.max(1, AtlasLayout.dp(activity, activity.getResources().getConfiguration().screenWidthDp) - AtlasLayout.dp(activity, 32));
+        window.setLayout(Math.min(AtlasLayout.dp(activity, maxWidth), available), -2);
     }
 
     @Override protected void onStart() {

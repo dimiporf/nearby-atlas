@@ -44,7 +44,8 @@ final class MapFilters {
     private static final int PERSONAL = 1 << 13;
     private static final int POSITION = 1 << 14;
     private static final int PLACE_LABELS = 1 << 15;
-    private static final int INITIAL = ROADS | BODIES_OF_WATER | MEDICAL | PHARMACY | POTABLE
+    private static final int BASE_MAP = ROADS | BODIES_OF_WATER;
+    private static final int INITIAL = BASE_MAP | MEDICAL | PHARMACY | POTABLE
             | SERVICES | PROTECTION | PERSONAL | POSITION | PLACE_LABELS;
     private final SharedPreferences prefs;
 
@@ -109,8 +110,12 @@ final class MapFilters {
             saveAndApply(style, mask);
             sheet.dismiss();
         });
-        sheet.action("Hide all", () -> {
-            saveAndApply(style, 0);
+        sheet.action("Hide optional details", () -> {
+            saveAndApply(style, BASE_MAP | PERSONAL | POSITION);
+            sheet.dismiss();
+        });
+        sheet.action("Restore defaults", () -> {
+            saveAndApply(style, INITIAL);
             sheet.dismiss();
         });
         sheet.action("Cancel", sheet::dismiss);
@@ -118,7 +123,8 @@ final class MapFilters {
     }
 
     private int mask() {
-        return prefs.getInt("mapLayerFilters", INITIAL | prefs.getInt("poiFilters", 0));
+        int filters = prefs.getInt("mapLayerFilters", INITIAL | prefs.getInt("poiFilters", 0));
+        return filters == 0 ? BASE_MAP : filters;
     }
 
     private void saveAndApply(Style style, int mask) {

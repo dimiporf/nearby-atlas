@@ -18,6 +18,8 @@ final class MapDownloads {
     private final OfflineManager manager;
     private final Handler main = new Handler(android.os.Looper.getMainLooper());
     private OfflineRegion active;
+    private final java.util.Set<OfflineRegion> replacing =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
     MapDownloads(AtlasActivity screen) {
         this.screen = screen;
@@ -68,6 +70,17 @@ final class MapDownloads {
         }
     }
 
+    boolean supports(LatLng center, int km) {
+        double dy = km / 110.5;
+        double lat = center.getLatitude();
+        double dx = dy / Math.cos(Math.toRadians(lat));
+        return Math.abs(lat) + dy < 85 && Math.abs(center.getLongitude()) + dx < 180;
+    }
+
+    interface AreaDownload {
+        void start(LatLng center, int km, Runnable ready);
+    }
+
     void download(LatLng center, int km, Runnable ready) {
         if (budget != null) { notice("A download is already running"); return; }
         double lat = center.getLatitude(), lon = center.getLongitude();
@@ -78,7 +91,8 @@ final class MapDownloads {
         }
         LatLngBounds area = LatLngBounds.from(lat + dy, lon + dx, lat - dy, lon - dx);
         var definition = new OfflineTilePyramidRegionDefinition(STYLE, area, 10, 16, 1f);
-        budget = new Budget();
+        Budget session = new Budget();
+        budget = session;
         MapPanel progress = new MapPanel(screen, "Downloading offline map");
         android.widget.TextView detail = new android.widget.TextView(screen);
         detail.setTextColor(progress.ink);
@@ -93,7 +107,7 @@ final class MapDownloads {
         manager.createOfflineRegion(definition, (km + " km").getBytes(StandardCharsets.UTF_8),
                 new OfflineManager.CreateOfflineRegionCallback() {
                     @Override public void onCreate(OfflineRegion region) {
-                        if (budget == null || !progress.isShowing()) { delete(region); return; }
+                        if (budget != session || !progress.isShowing()) { delete(region); return; }
                         active = region;
                         region.setObserver(new OfflineRegion.OfflineRegionObserver() {
                             @Override public void onStatusChanged(OfflineRegionStatus status) {
@@ -122,6 +136,7 @@ final class MapDownloads {
                         region.setDownloadState(OfflineRegion.STATE_ACTIVE);
                     }
                     @Override public void onError(String error) {
+                        if (budget != session) return;
                         budget = null;
                         progress.dismiss();
                         notice("Could not start download");
@@ -129,7 +144,7 @@ final class MapDownloads {
                 });
     }
 
-    void saved(java.util.function.Consumer<OfflineRegion> open) {
+    void saved(java.util.function.Consumer<LatLng> open, AreaDownload download, java.util.function.Consumer<LatLngBounds> removed) {
         manager.listOfflineRegions(new OfflineManager.ListOfflineRegionsCallback() {
             @Override public void onList(OfflineRegion[] regions) {
                 java.util.List<OfflineRegion> saved = new java.util.ArrayList<>();
@@ -144,26 +159,81 @@ final class MapDownloads {
                 }
                 if (saved.isEmpty()) { notice("No saved maps yet"); return; }
                 if (screen.isFinishing() || screen.isDestroyed()) return;
-                MapPanel.choose(screen, "Saved offline maps", names.toArray(new String[0]), index -> {
-                            OfflineRegion region = saved.get(index);
-                            region.getStatus(new OfflineRegion.OfflineRegionStatusCallback() {
-                                @Override public void onStatus(OfflineRegionStatus status) {
-                                    if (status.isComplete()) open.accept(region);
-                                    else if (!screen.isFinishing() && !screen.isDestroyed()) {
-                                        MapPanel incomplete = new MapPanel(screen, "Incomplete download");
-                                        incomplete.action("Remove", () -> {
-                                            delete(region);
-                                            incomplete.dismiss();
-                                        });
-                                        incomplete.action("Back", incomplete::dismiss);
-                                        incomplete.show();
-                                    }
-                                }
-                                @Override public void onError(String error) { notice("Could not read saved map"); }
-                            });
-                        });
+                MapPanel.choose(screen, "Saved offline maps", names.toArray(new String[0]),
+                        index -> manage(saved.get(index), open, download, removed));
             }
             @Override public void onError(String error) { notice("Could not list saved maps"); }
+        });
+    }
+
+    void restoreSaved(java.util.function.Consumer<LatLng> open, AreaDownload download,
+                      java.util.function.Consumer<LatLngBounds> removed,
+                      double latitude, double longitude, String radius) {
+        manager.listOfflineRegions(new OfflineManager.ListOfflineRegionsCallback() {
+            @Override public void onList(OfflineRegion[] regions) {
+                if (regions != null) for (OfflineRegion region : regions) {
+                    LatLng center = region.getDefinition().getBounds().getCenter();
+                    String savedRadius = new String(region.getMetadata(), StandardCharsets.UTF_8);
+                    if (savedRadius.equals(radius) && Math.abs(center.getLatitude() - latitude) < 0.00001
+                            && Math.abs(center.getLongitude() - longitude) < 0.00001) {
+                        manage(region, open, download, removed);
+                        return;
+                    }
+                }
+                saved(open, download, removed);
+            }
+            @Override public void onError(String error) { saved(open, download, removed); }
+        });
+    }
+
+    private void manage(OfflineRegion region, java.util.function.Consumer<LatLng> open,
+                        AreaDownload download, java.util.function.Consumer<LatLngBounds> removed) {
+        region.getStatus(new OfflineRegion.OfflineRegionStatusCallback() {
+            @Override public void onStatus(OfflineRegionStatus status) {
+                if (screen.isFinishing() || screen.isDestroyed()) return;
+                LatLngBounds bounds = region.getDefinition().getBounds();
+                LatLng center = bounds.getCenter();
+                String radius = new String(region.getMetadata(), StandardCharsets.UTF_8);
+                MapPanel sheet = new MapPanel(screen,
+                        status.isComplete() ? "Saved area · " + radius : "Incomplete download",
+                        460, "saved-area");
+                sheet.savedCenter = center;
+                sheet.savedRadius = radius;
+                if (status.isComplete()) {
+                    sheet.action("Open offline", () -> { sheet.dismiss(); open.accept(center); });
+                }
+                sheet.action("Change radius", () -> {
+                    sheet.dismiss();
+                    MapPanel.choose(screen, "New radius", new String[]{"1 km", "2 km", "3 km"}, index -> {
+                        int km = index + 1;
+                        if (status.isComplete() && radius.equals(km + " km")) {
+                            open.accept(center);
+                            return;
+                        }
+                        if (replacing.contains(region)) return;
+                        replacing.add(region);
+                        download.start(center, km, () -> {
+                            if (!replacing.remove(region)) return;
+                            delete(region, () -> open.accept(center));
+                        });
+                        if (budget == null && active == null) replacing.remove(region);
+                    });
+                });
+                sheet.action("Delete area", () -> {
+                    sheet.dismiss();
+                    MapPanel confirm = new MapPanel(screen, "Delete saved area?");
+                    confirm.action("Delete offline map", () -> {
+                        confirm.dismiss();
+                        delete(region, () -> { notice("Saved map deleted"); removed.accept(bounds); });
+                    });
+                    confirm.action("Cancel", confirm::dismiss);
+                    confirm.show();
+                });
+                sheet.action("Back", () -> { sheet.dismiss(); saved(open, download, removed); });
+                sheet.setOnCancelListener(dialog -> { if (!screen.isChangingConfigurations()) saved(open, download, removed); });
+                sheet.show();
+            }
+            @Override public void onError(String error) { notice("Could not read saved map"); }
         });
     }
 
@@ -183,9 +253,19 @@ final class MapDownloads {
     }
 
     private void delete(OfflineRegion region) {
+        delete(region, () -> {});
+    }
+
+    private void delete(OfflineRegion region, Runnable success) {
+        if (region == active) {
+            finish(region);
+            if (budget != null) budget = null;
+        }
         region.delete(new OfflineRegion.OfflineRegionDeleteCallback() {
-            @Override public void onDelete() {}
-            @Override public void onError(String error) { notice("Could not remove incomplete map"); }
+            @Override public void onDelete() {
+                if (!screen.isFinishing() && !screen.isDestroyed()) success.run();
+            }
+            @Override public void onError(String error) { notice("Could not delete the saved area"); }
         });
     }
 
