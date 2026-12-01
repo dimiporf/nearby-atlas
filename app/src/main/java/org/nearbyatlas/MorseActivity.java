@@ -19,6 +19,7 @@ import java.util.List;
 public final class MorseActivity extends Activity {
     private static final int MIC_PERMISSION = 17;
     private LinearLayout receive, send;
+    private volatile boolean repeatPlayback;
     private Button receiveTab, sendTab, listen, play;
     private TextView decoded, encoded;
     private EditText input;
@@ -118,8 +119,8 @@ public final class MorseActivity extends Activity {
         encoded = readout("Morse code");
         encoded.setTextIsSelectable(true);
         addSpaced(sendOutput, encoded);
-        play = button("Play Morse", this::togglePlayback);
-        addSpaced(sendInput, play);
+        repeatPlayback = state != null && state.getBoolean("repeatPlayback");
+        addSpaced(sendInput, playbackControl());
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) { preview(); }
@@ -141,6 +142,7 @@ public final class MorseActivity extends Activity {
         state.putString("decoded", decoded.getText().toString());
         state.putInt("speed", speed.getSelectedItemPosition());
         state.putBoolean("receiving", receiving);
+        state.putBoolean("repeatPlayback", repeatPlayback);
         super.onSaveInstanceState(state);
     }
 
@@ -277,19 +279,21 @@ public final class MorseActivity extends Activity {
             short[] dot = tone(unit), dash = tone(3 * unit), silence = new short[7 * unit];
             track.play();
             int written = 0;
-            for (int i = 0; i < symbols.size() && current(); i++) {
-                String symbol = symbols.get(i);
-                if (symbol.equals("/")) continue;
-                for (int j = 0; j < symbol.length() && current(); j++) {
-                    if (j > 0) written += write(track, silence, unit);
-                    short[] sound = symbol.charAt(j) == '.' ? dot : dash;
-                    written += write(track, sound, sound.length);
+            do {
+                for (int i = 0; i < symbols.size() && current(); i++) {
+                    String symbol = symbols.get(i);
+                    if (symbol.equals("/")) continue;
+                    for (int j = 0; j < symbol.length() && current(); j++) {
+                        if (j > 0) written += write(track, silence, unit);
+                        short[] sound = symbol.charAt(j) == '.' ? dot : dash;
+                        written += write(track, sound, sound.length);
+                    }
+                    if (i + 1 < symbols.size()) {
+                        written += write(track, silence, unit * (symbols.get(i + 1).equals("/") ? 7 : 3));
+                    }
                 }
-                if (i + 1 < symbols.size()) {
-                    written += write(track, silence, unit * (symbols.get(i + 1).equals("/") ? 7 : 3));
-                }
-            }
-            written += write(track, silence, unit);
+                written += write(track, silence, repeatPlayback ? silence.length : unit);
+            } while (repeatPlayback && current());
             while (current() && track.getPlaybackHeadPosition() < written) Thread.sleep(10);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -354,6 +358,52 @@ public final class MorseActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         return panel;
+    }
+
+    private View playbackControl() {
+        LinearLayout control = new LinearLayout(this);
+        control.setGravity(Gravity.CENTER_VERTICAL);
+        control.setBackground(GlassPanel.surface(this, panel, border, 4));
+        control.setClipToOutline(true);
+
+        play = button("Play Morse", this::togglePlayback);
+        play.setPadding(dp(8), 0, dp(8), 0);
+        play.setTextColor(new android.content.res.ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[0]},
+                new int[]{muted, ink}));
+        play.setBackground(playbackRipple(null));
+        control.addView(play, new LinearLayout.LayoutParams(0, -2, 1));
+
+        View separator = new View(this);
+        separator.setBackgroundColor(border);
+        control.addView(separator, new LinearLayout.LayoutParams(dp(1), dp(28)));
+
+        ImageButton repeat = new ImageButton(this);
+        repeat.setImageResource(R.drawable.ic_morse_repeat);
+        repeat.setContentDescription("Repeat playback");
+        repeat.setOnClickListener(v -> {
+            repeatPlayback = !repeatPlayback;
+            styleRepeat(repeat);
+        });
+        styleRepeat(repeat);
+        control.addView(repeat, new LinearLayout.LayoutParams(dp(52), -1));
+        return control;
+    }
+
+    private void styleRepeat(ImageButton repeat) {
+        repeat.setSelected(repeatPlayback);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            repeat.setStateDescription(repeatPlayback ? "On" : "Off");
+        }
+        repeat.setColorFilter(repeatPlayback ? onAccent : ink);
+        repeat.setBackground(playbackRipple(repeatPlayback
+                ? new android.graphics.drawable.ColorDrawable(accent) : null));
+    }
+
+    private android.graphics.drawable.RippleDrawable playbackRipple(android.graphics.drawable.Drawable fill) {
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33777777), fill,
+                new android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE));
     }
 
     private Button button(String text, Runnable click) {

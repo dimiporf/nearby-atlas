@@ -25,15 +25,18 @@ import java.util.*;
 
 public final class RadioActivity extends Activity {
     private static final String SERVICE = "org.nearbyatlas.radio.v1";
+    private static final String ROSTER_PREFIX = "\u0000ATLAS_ROSTER_V1:";
+    private static final int MAX_LINKS = 4;
     private static final int RATE = 16000, REQ_NEARBY = 10, REQ_MIC = 11;
     private final Map<String,String> peers = new LinkedHashMap<>();
+    private final List<String> channelMembers = new ArrayList<>();
     private final Set<String> connected = new LinkedHashSet<>(), pending = new HashSet<>();
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private ConnectionsClient client;
     private LinearLayout root, roster, messagePanel;
     private TextView status, hint, history, radioLed, unreadIndicator;
     private EditText message;
-    private Button talk, send, host, scan, messages;
+    private Button talk, send, host, scan, messages, moreLinks, leave;
     private TextView pttUp, pttOff, pttDown;
     private VolumeLever volumeLever;
     private int unreadMessages;
@@ -129,7 +132,19 @@ public final class RadioActivity extends Activity {
         status.setPadding(dp(12), dp(10), dp(12), dp(10));
         status.setBackgroundResource(R.drawable.field_lcd);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        addSpaced(linkPanel, status, 12);
+        LinearLayout display = row();
+        display.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        moreLinks = action("");
+        LinearLayout.LayoutParams moreSize = new LinearLayout.LayoutParams(-2, dp(48));
+        moreSize.setMarginStart(dp(6));
+        display.addView(moreLinks, moreSize);
+        moreLinks.setOnClickListener(v -> showPeerList());
+        leave = action("Leave");
+        LinearLayout.LayoutParams leaveSize = new LinearLayout.LayoutParams(-2, dp(48));
+        leaveSize.setMarginStart(dp(6));
+        display.addView(leave, leaveSize);
+        leave.setOnClickListener(v -> confirmDisconnect(null, null));
+        addSpaced(linkPanel, display, 8);
 
         LinearLayout actions = row();
         host = action("Host");
@@ -143,6 +158,10 @@ public final class RadioActivity extends Activity {
         addSpaced(linkPanel, actions, 8);
 
         roster = new LinearLayout(this);
+        roster.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            boolean showGrille = connected.isEmpty() && controls.getOrientation() == LinearLayout.VERTICAL;
+            grille.setVisibility(showGrille ? View.VISIBLE : View.GONE);
+        });
         roster.setOrientation(LinearLayout.VERTICAL);
         linkPanel.addView(roster);
 
@@ -232,11 +251,13 @@ public final class RadioActivity extends Activity {
             int orientation = wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
             if (controls.getOrientation() == orientation) return;
             controls.setOrientation(orientation);
+            volumeTitle.setPadding(dp(8), wide ? dp(2) : dp(10), dp(8), wide ? dp(2) : dp(10));
+            selector.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(wide ? 78 : 96)));
             linkPanel.setLayoutParams(new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 2 : 0));
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 3 : 0);
             size.setMarginStart(wide ? dp(16) : 0);
             transmitPanel.setLayoutParams(size);
-            grille.setVisibility(wide ? View.GONE : View.VISIBLE);
+            grille.setVisibility(wide || !connected.isEmpty() ? View.GONE : View.VISIBLE);
             ((LinearLayout) hardware.getParent()).removeView(hardware);
             if (wide) {
                 linkPanel.addView(hardware, new LinearLayout.LayoutParams(-1, -2));
@@ -323,9 +344,9 @@ public final class RadioActivity extends Activity {
             return;
         }
         hosting=asHost;active=true;alias="ATLAS-"+UUID.randomUUID().toString().substring(0,4).toUpperCase(Locale.ROOT);
-        client.startAdvertising(alias,SERVICE,connections,new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
+        if (hosting) client.startAdvertising(alias,SERVICE,connections,new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
                 .addOnFailureListener(e->{radioEvent("HOST RADIO ERROR · "+e.getMessage());render();});
-        client.startDiscovery(SERVICE,new EndpointDiscoveryCallback(){
+        else client.startDiscovery(SERVICE,new EndpointDiscoveryCallback(){
             @Override public void onEndpointFound(String id,DiscoveredEndpointInfo info){peers.put(id,info.getEndpointName());render();}
             @Override public void onEndpointLost(String id){if(!connected.contains(id)&&!pending.contains(id))peers.remove(id);render();}
         },new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
@@ -335,7 +356,13 @@ public final class RadioActivity extends Activity {
 
     private final ConnectionLifecycleCallback connections=new ConnectionLifecycleCallback(){
         @Override public void onConnectionInitiated(String id,ConnectionInfo info){
-            if(!active||connected.size()+pending.size()>=4&&!pending.contains(id)){client.rejectConnection(id);return;}
+            boolean allowed = hosting
+                    ? connected.size() + pending.size() < MAX_LINKS
+                    : connected.isEmpty() && pending.contains(id);
+            if (!active || !allowed) {
+                client.rejectConnection(id);
+                return;
+            }
             peers.put(id,info.getEndpointName());pending.add(id);
             if(hosting){
                 if(hostPin.isEmpty()){client.acceptConnection(id,payloads).addOnFailureListener(e->radioEvent("ACCEPT ERROR · "+e.getMessage()));render();}
@@ -345,7 +372,19 @@ public final class RadioActivity extends Activity {
                 client.acceptConnection(id,payloads).addOnFailureListener(e->radioEvent("ACCEPT ERROR · "+e.getMessage()));render();
             }
         }
-        @Override public void onConnectionResult(String id,ConnectionResolution result){pending.remove(id);if(result.getStatus().isSuccess()){connected.add(id);radioEvent("LINK UP · "+peers.getOrDefault(id,"PEER"));}else radioEvent("LINK REFUSED OR LOST");render();}
+        @Override public void onConnectionResult(String id, ConnectionResolution result) {
+            boolean requested = pending.remove(id);
+            if (result.getStatus().isSuccess()) {
+                if (!active || !requested) {
+                    client.disconnectFromEndpoint(id);
+                    return;
+                }
+                connected.add(id);
+                radioEvent("LINK UP · " + peers.getOrDefault(id, "PEER"));
+                if (hosting) publishRoster();
+            } else radioEvent("LINK REFUSED OR LOST");
+            render();
+        }
         @Override public void onDisconnected(String id) { removeLink(id); }
     };
 
@@ -354,6 +393,10 @@ public final class RadioActivity extends Activity {
         pending.remove(id);
         if (id.equals(disconnectTarget) && disconnectDialog != null) disconnectDialog.dismiss();
         if (wasConnected) radioEvent("LINK DOWN · " + peers.getOrDefault(id, "PEER"));
+        if (wasConnected) {
+            if (hosting) publishRoster();
+            else channelMembers.clear();
+        }
         if (connected.isEmpty()) {
             if (incoming != null) {
                 client.cancelPayload(incoming.getId());
@@ -364,12 +407,17 @@ public final class RadioActivity extends Activity {
     }
 
     private void confirmDisconnect(String id, String name) {
-        if (!connected.contains(id) || disconnectDialog != null) return;
-        LinearLayout panel = dialogPanel("DISCONNECT RADIO?");
-        panel.addView(label("End the connection with " + name + "?"));
+        boolean leaving = id == null;
+        if (disconnectDialog != null || (leaving ? hosting || connected.isEmpty()
+                : !hosting || !connected.contains(id))) return;
+        LinearLayout panel = dialogPanel(leaving ? "LEAVE CHANNEL?" : "DISCONNECT RADIO?");
+        TextView prompt = label(leaving ? "Disconnect your radio from this channel?"
+                : "End the connection with " + name + "?");
+        prompt.setGravity(Gravity.CENTER);
+        panel.addView(prompt);
         LinearLayout actions = row();
         Button cancel = action("Keep linked");
-        Button disconnect = action("Disconnect");
+        Button disconnect = action(leaving ? "Leave channel" : "Disconnect");
         keyStyle(cancel, true, 0xff474c43);
         keyStyle(disconnect, true, 0xff795339);
         actions.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1));
@@ -391,7 +439,11 @@ public final class RadioActivity extends Activity {
         cancel.setOnClickListener(v -> dialog.dismiss());
         disconnect.setOnClickListener(v -> {
             dialog.dismiss();
-            if (!connected.contains(id)) return;
+            if (leaving) {
+                if (!hosting && !connected.isEmpty()) endSession();
+                return;
+            }
+            if (!hosting || !connected.contains(id)) return;
             client.disconnectFromEndpoint(id);
             removeLink(id);
         });
@@ -400,6 +452,7 @@ public final class RadioActivity extends Activity {
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         if (disconnectDialog != null) sizeDialog(disconnectDialog);
+        if (peerDialog != null) sizeDialog(peerDialog);
     }
 
     private void showPinEntry(String id,String name,String requiredPin){
@@ -479,10 +532,41 @@ public final class RadioActivity extends Activity {
     private void capture(PipedOutputStream out){AudioRecord mic=null;try(PipedOutputStream stream=out){int minimum=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(2048,minimum));if(!talking)return;mic.startRecording();if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("mic unavailable");runOnUiThread(()->{if(talking&&outgoing==out){micRecording=true;render();}});byte[] frame=new byte[640];while(talking){int n=mic.read(frame,0,frame.length);if(n<=0||!talking)break;stream.write(frame,0,n);}}catch(IOException|RuntimeException e){if(talking)runOnUiThread(()->radioEvent("MIC STREAM INTERRUPTED"));}finally{if(mic!=null)mic.release();runOnUiThread(()->{if(outgoing==out){locked=false;stopTransmit();hint.setText("HOLD TO TALK  ·  DRAG DOWN TO LOCK OPEN CHANNEL");}});}}
 
     private final PayloadCallback payloads=new PayloadCallback(){
-        @Override public void onPayloadReceived(String id,Payload payload){if(!active||!connected.contains(id)){payload.close();return;}if(payload.getType()==Payload.Type.BYTES){byte[] b=payload.asBytes();if (b != null && b.length <= 8000) receiveMessage(id, b);payload.close();}else if(payload.getType()==Payload.Type.STREAM&&!talking&&!listening){listening=true;incoming=payload;render();new Thread(()->play(payload),"atlas-play").start();}else{client.cancelPayload(payload.getId());payload.close();}}
+        @Override public void onPayloadReceived(String id,Payload payload){if(!active||!connected.contains(id)){payload.close();return;}if(payload.getType()==Payload.Type.BYTES){byte[] b=payload.asBytes();if (b != null && b.length <= 8000 && !readRoster(b)) receiveMessage(id, b);payload.close();}else if(payload.getType()==Payload.Type.STREAM&&!talking&&!listening){listening=true;incoming=payload;render();new Thread(()->play(payload),"atlas-play").start();}else{client.cancelPayload(payload.getId());payload.close();}}
         @Override public void onPayloadTransferUpdate(String id,PayloadTransferUpdate u){if(u.getStatus()==PayloadTransferUpdate.Status.SUCCESS)radioEvent("DELIVERED · "+peers.getOrDefault(id,"PEER"));else if(u.getStatus()==PayloadTransferUpdate.Status.FAILURE)radioEvent("DELIVERY FAILED · "+peers.getOrDefault(id,"PEER"));}
     };
     private void play(Payload payload){AudioTrack track=null;try(InputStream src=payload.asStream().asInputStream()){int min=AudioTrack.getMinBufferSize(RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);track=new AudioTrack(AudioManager.STREAM_MUSIC,RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(2048,min),AudioTrack.MODE_STREAM);track.play();byte[] b=new byte[640];int n;while(listening&&(n=src.read(b))>0)if(track.write(b,0,n)<0)break;}catch(IOException|RuntimeException ignored){}finally{if(track!=null)track.release();payload.close();runOnUiThread(()->{incoming=null;listening=false;render();});}}
+
+    private void publishRoster() {
+        for (String guest : connected) {
+            org.json.JSONArray roster = new org.json.JSONArray();
+            for (String peer : connected) {
+                if (!guest.equals(peer)) roster.put(peers.getOrDefault(peer, "Radio"));
+            }
+            byte[] data = (ROSTER_PREFIX + roster).getBytes(StandardCharsets.UTF_8);
+            client.sendPayload(guest, Payload.fromBytes(data));
+        }
+    }
+
+    private boolean readRoster(byte[] data) {
+        if (data.length == 0 || data[0] != 0) return false;
+        String packet = new String(data, StandardCharsets.UTF_8);
+        if (!packet.startsWith(ROSTER_PREFIX)) return false;
+        if (!hosting) {
+            try {
+                org.json.JSONArray roster = new org.json.JSONArray(packet.substring(ROSTER_PREFIX.length()));
+                channelMembers.clear();
+                for (int i = 0; i < roster.length(); i++) {
+                    channelMembers.add(roster.optString(i, "Radio"));
+                }
+                renderRoster();
+                if (peerDialog != null) refreshPeerList();
+            } catch (org.json.JSONException ignored) {
+                // Keep the last valid roster.
+            }
+        }
+        return true;
+    }
 
     private void sendText() {
         String draft = message.getText().toString().trim();
@@ -531,19 +615,107 @@ public final class RadioActivity extends Activity {
         message.setTextColor(ink());
         message.setHintTextColor(dark() ? 0xffa5a7a1 : 0xff65533e);
 
+        renderRoster();
+        if (peerDialog != null) refreshPeerList();
+    }
+
+    private void renderRoster() {
         roster.removeAllViews();
+        LinearLayout pair = null;
+        int shown = 0;
+        List<View> cards = peerCards();
+        for (View card : cards) {
+            if (shown == 4) break;
+            if (shown % 2 == 0) {
+                pair = row();
+                addSpaced(roster, pair, 5);
+            }
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, dp(48), 1);
+            if (shown % 2 == 1) cell.setMarginStart(dp(6));
+            pair.addView(card, cell);
+            shown++;
+        }
+        if (shown % 2 == 1) pair.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+        int extra = cards.size() - shown;
+        leave.setVisibility(!hosting && !connected.isEmpty() ? View.VISIBLE : View.GONE);
+        keyStyle(leave, true, 0xff795339);
+        moreLinks.setVisibility(extra > 0 ? View.VISIBLE : View.GONE);
+        moreLinks.setText("+" + extra);
+        moreLinks.setContentDescription(extra > 0 ? extra + " more linked radios" : "Available radios");
+        keyStyle(moreLinks, true, 0xff474c43);
+        if (!hosting && shown == 0) addAvailablePeers(roster);
+    }
+
+    private List<View> peerCards() {
+        List<View> cards = new ArrayList<>();
         for (String id : connected) {
             String name = peers.getOrDefault(id, "Radio");
-            LinearLayout link = row();
-            link.addView(label(name + " · Linked"), new LinearLayout.LayoutParams(0, -2, 1));
-            Button close = action("×");
-            close.setTextSize(22);
-            close.setContentDescription("Disconnect from " + name);
-            keyStyle(close, true, 0xff474c43);
-            close.setOnClickListener(v -> confirmDisconnect(id, name));
-            link.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
-            addSpaced(roster, link, 5);
+            cards.add(peerControl(hosting ? id : null, hosting ? name : "Host · " + name));
         }
+        if (!hosting) for (String name : channelMembers) cards.add(peerControl(null, name));
+        return cards;
+    }
+
+    private View peerControl(String id, String name) {
+        LinearLayout link = row();
+        int edge = dark() ? 0xff626a57 : 0xffb3a17f;
+        link.setBackground(GlassPanel.surface(this, dark() ? 0xff2e352a : 0xfff1e5cc, edge, 6));
+        TextView callSign = label(name);
+        callSign.setPadding(dp(6), 0, dp(6), 0);
+        callSign.setSingleLine(true);
+        callSign.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        callSign.setGravity(Gravity.CENTER);
+        callSign.setTextColor(ink());
+        link.addView(callSign, new LinearLayout.LayoutParams(0, -1, 1));
+        if (id == null) return link;
+        View separator = new View(this);
+        separator.setBackgroundColor(edge);
+        link.addView(separator, new LinearLayout.LayoutParams(dp(1), dp(28)));
+        Button close = action("×");
+        close.setTextSize(22);
+        close.setContentDescription("Disconnect from " + name);
+        close.setMinWidth(0);
+        close.setMinimumWidth(0);
+        close.setPadding(0, 0, 0, 0);
+        close.setTextColor(ink());
+        close.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(dark() ? 0x33ffffff : 0x333c2e20),
+                null, new ColorDrawable(Color.WHITE)));
+        close.setOnClickListener(v -> {
+            if (peerDialog != null) peerDialog.dismiss();
+            confirmDisconnect(id, name);
+        });
+        link.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return link;
+    }
+
+    private LinearLayout peerList;
+
+    private void showPeerList() {
+        ScrollView scroll = new ScrollView(this);
+        peerList = dialogPanel("LINKED RADIOS");
+        refreshPeerList();
+        scroll.addView(peerList);
+        peerDialog = showDialog(scroll);
+        peerDialog.setOnDismissListener(dialog -> {
+            peerDialog = null;
+            peerList = null;
+        });
+    }
+
+    private void refreshPeerList() {
+        if (peerList == null) return;
+        if (peerList.getChildCount() > 1) {
+            peerList.removeViews(1, peerList.getChildCount() - 1);
+        }
+        for (View card : peerCards()) {
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, dp(48));
+            size.topMargin = dp(5);
+            peerList.addView(card, size);
+        }
+    }
+
+    private void addAvailablePeers(LinearLayout list) {
         for (Map.Entry<String, String> peer : peers.entrySet()) {
             String id = peer.getKey();
             String name = peer.getValue();
@@ -551,12 +723,13 @@ public final class RadioActivity extends Activity {
             if (pending.contains(id)) {
                 TextView waiting = label("Connecting to " + name + "…");
                 waiting.setTextColor(ink());
-                roster.addView(waiting);
+                list.addView(waiting);
                 continue;
             }
             Button pair = action("Link " + name);
-            keyStyle(pair, true, 0xff474c43);
+            keyStyle(pair, pending.isEmpty(), 0xff474c43);
             pair.setOnClickListener(v -> {
+                if (!active || hosting || !connected.isEmpty() || !pending.isEmpty()) return;
                 pending.add(id);
                 client.requestConnection(alias, id, connections).addOnFailureListener(error -> {
                     pending.remove(id);
@@ -565,7 +738,7 @@ public final class RadioActivity extends Activity {
                 });
                 render();
             });
-            addSpaced(roster, pair, 5);
+            addSpaced(list, pair, 5);
         }
     }
 
@@ -623,5 +796,29 @@ public final class RadioActivity extends Activity {
         dialog.getWindow().setLayout(Math.min(dp(480), Math.max(dp(160), width - dp(32))), -2);
     }
 
-    @Override protected void onStop(){active=false;locked=false;stopTransmit();if(incoming!=null){client.cancelPayload(incoming.getId());incoming.close();incoming=null;}client.stopAdvertising();client.stopDiscovery();client.stopAllEndpoints();connected.clear();pending.clear();peers.clear();if(peerDialog!=null)peerDialog.dismiss();if(disconnectDialog!=null)disconnectDialog.dismiss();render();super.onStop();}
+    private void endSession() {
+        active = false;
+        locked = false;
+        stopTransmit();
+        if (incoming != null) {
+            client.cancelPayload(incoming.getId());
+            incoming.close();
+            incoming = null;
+        }
+        client.stopAdvertising();
+        client.stopDiscovery();
+        client.stopAllEndpoints();
+        connected.clear();
+        channelMembers.clear();
+        pending.clear();
+        peers.clear();
+        if (peerDialog != null) peerDialog.dismiss();
+        if (disconnectDialog != null) disconnectDialog.dismiss();
+        render();
+    }
+
+    @Override protected void onStop() {
+        endSession();
+        super.onStop();
+    }
 }
