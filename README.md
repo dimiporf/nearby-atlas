@@ -1,38 +1,102 @@
 # ATLAS
 
-Free Android prototype for civilian offline preparedness. No account or subscription. MapLibre displays OpenFreeMap data and supports pan, pinch zoom, twist, tilt, compass reset and private pins saved on-device. Long press to add a pin and tap one to read it.
+**Offline maps and nearby communication for civilian preparedness.**
 
-Use **Maps → Map tools → Download around my location** or **Download around map center**, choose 1, 2 or 3 km, and wait until the download finishes. Internet is needed for the first download, through Wi-Fi or mobile data. The rectangular pack covers the selected radius and stores zoom levels 10–16. Reopen it under **Saved offline maps**. Packs remain on this device until app data is cleared or the app is removed. Larger or denser areas can hit provider limits. Place search and walking directions are pending.
+When mobile data, internet access, or normal communication services are unavailable, ATLAS helps people prepare with a map saved on their phone and simple ways to stay in touch with nearby people. Download a local map before you need it, mark useful places yourself, and use a nearby radio channel for voice, text, or Morse audio.
 
-Maps follows the phone compass by default. Tap the heading button to switch to north up. The clean basemap shows roads, water and mapped essentials. Filters adds optional POI categories. Long press the map to save a named point locally.
+ATLAS is a **prototype preparedness tool**, not an emergency service. It does not replace official guidance, emergency numbers, a dedicated radio, or a tested emergency plan. Morse is a way to encode a message; it is **not encryption** and should not be treated as confidential.
 
-## Build
+<p align="center">
+  <img src="docs/screenshots/intercom-message-received.png" alt="ATLAS Intercom with a nearby radio and received message" width="240" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/morse-send-light.png" alt="ATLAS Morse message composer" width="240" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/maps-location-picker.png" alt="ATLAS offline map location picker" width="240" />
+</p>
 
-JDK 17 and Android SDK 35. Use `gradlew.bat assembleDebug` on Windows.
+## What ATLAS can do
 
-## Roadmap
+- **Prepare an offline map.** Download a 1, 2, or 3 km area while you have internet access. Open saved areas later without a data connection. The first map setup can use your location, a city search, or coordinates.
+- **Mark places that matter to you.** Add named pins to the map. Personal pins are stored on that device.
+- **Reach nearby ATLAS users.** Host or find a local Intercom channel and exchange short text messages or live push-to-talk audio. Nearby Connections chooses an available local transport; a mobile data connection or internet provider is not required for an established nearby session. Wi-Fi and Bluetooth need to be enabled as requested by Android and supported by the devices.
+- **Choose an open or PIN-gated channel.** The host may leave the PIN blank or set one for guests to enter before joining. The PIN is a channel admission check, not end-to-end message encryption.
+- **Send or decode Morse.** Use the standalone Morse screen to listen for audible tones and decode them, or enter text and play it as Morse. The Intercom also has a compact Morse tab for sending tones over the live channel or decoding received audio.
 
-1. Add a local searchable POI index with provenance and snapshot dates. Keep drinking water separate from bodies of water. Add live GNSS accuracy and timestamp, saved map management, and personal pin editing and export.
-2. Build on the existing Nearby radio session by adding a durable outbox, duplicate suppression, delivery receipts and structured pin sharing. Keep the map usable independently of the messaging transport.
-3. Add local-only hotspot fallback. Test group size 2–5 before experimental relay or voice notes.
+## Use ATLAS
 
-## Device acceptance
+### 1. Prepare your map
 
-### Text and live radio prototype
+1. Open **Maps** while connected to the internet. Map tiles must be downloaded in advance; ATLAS cannot fetch a new area while fully offline.
+2. On first setup, choose your current location or enter a city or latitude/longitude. Location access is used only if you choose location-based setup or centering.
+3. Choose a radius of **1 km, 2 km, or 3 km** and wait for the download to finish.
+4. Open **Map tools → Saved offline maps** to open, resize, or delete saved areas. Downloaded map data is stored locally on the device.
+5. Long-press the map to add a named pin. Tap a pin to view it. Pins are private to that installation and are not shared with other phones.
 
-Open **Intercom** on every phone. In airplane mode, manually enable Bluetooth and Wi-Fi without joining a router. Tap **Find nearby devices** on each phone, then **Pair with** from one side. Compare the displayed verification code and accept on both. Each handset pairs directly with each participant it needs to reach.
+Map area downloads require internet. City lookup also uses Android's geocoder and may require a network connection. Downloaded map coverage and detail depend on the map data available for that area. Keep offline maps up to date and verify critical routes and facilities in person.
 
-1. Send a text message in each direction. The sender's queue indicator does not assert delivery. Verify the received text on the recipient's screen.
-2. Enable the microphone on both phones. Hold **Hold to talk** and say a sentence. The other handset should begin playing the live stream before release. Release and reverse roles. Repeat with three phones and verify both listeners receive the same talk burst.
-3. Release, cancel a touch, or leave the screen and verify the microphone stops. Check disconnection and repeat pairing after returning.
+### 2. Connect an Intercom channel
 
-Google Play Services Nearby handles the encrypted transport. Radio sessions run with the radio screen open. Messages are kept in the session UI. Simultaneous talk bursts can collide, and there is no message relay or shared floor arbitration in this build.
+1. On one phone, open **Intercom → Host**. Leave the PIN blank for an open channel, or set an optional guest PIN.
+2. On each other phone, open **Intercom → Find radio**, select the host, and complete Android's nearby-device permission prompts. An open channel admits guests without a PIN; on a PIN-gated channel, guests enter the host's PIN before joining.
+3. Once linked, exchange text in **Messages** or press and hold **Hold to talk** to transmit voice. The host can disconnect a participant; a guest can leave the channel.
+4. If preferred, set the three-position volume PTT control to **VOL UP**, **OFF**, or **VOL DOWN**. The selected volume key acts as push-to-talk while the Intercom is active.
+5. Open **Morse** in the Intercom to transmit Morse audio over the channel, optionally repeat it, or enable decoding to display received Morse as text. Use **Messages** for ordinary text.
 
-Run on Redmi Note 13 Pro+ and Galaxy S26 Ultra separately. Reboot in airplane mode, open map, pan/zoom/twist/tilt and reset north. Add a pin and check it after restarting. When real region packs exist, repeat for an unvisited neighborhood and verify labels and POI search. For chat, keep cellular off and re-enable Wi-Fi and Bluetooth with no access point, then check pairing, receipts and retry. Neither physical device is verified here.
+Nearby Connections uses the phones' available local radios and may use Bluetooth or Wi-Fi. The exact transport is selected by Google Play services and device capabilities; ATLAS does not promise a particular radio path or range. Keep the phones close, enable Wi-Fi and Bluetooth, and grant the nearby-device permissions. Voice and Morse transmission also require microphone permission. A live Intercom session is intended to run with its screen open. Messages are for the current session; this build does not provide durable message history or relay messages beyond connected participants.
 
-## Related projects
+### 3. Use standalone Morse
 
-- OSHI (https://oshi-messenger.com/) is the closest overlap: offline messaging and offline maps.
-- Briar (https://briarproject.org/how-it-works/) provides local messaging over Wi-Fi and Bluetooth.
-- Organic Maps (https://organicmaps.app/) provides offline maps, search and navigation.
+1. Open **Morse** from the main menu and choose **Receive** or **Send**.
+2. In **Receive**, set a speed close to the sender's speed, grant microphone access, and tap **Start listening**. Place the phone near the audible Morse tone; decoded text appears on screen.
+3. In **Send**, type a message and tap **Play Morse**. Use the repeat icon to loop playback; tap again to stop.
 
+Morse tones can be heard by people nearby. Morse encoding does not conceal or encrypt what you send.
+
+## Install and build
+
+### Install a debug APK
+
+ATLAS is currently distributed through build instructions only; no prebuilt APK is published. To build and install the current debug version:
+
+1. Install **JDK 17** and **Android SDK Platform 35**.
+2. Clone this repository and connect an Android device with USB debugging enabled, or start an Android emulator.
+3. From the repository root, run:
+
+   ```bash
+   # Windows
+   gradlew.bat assembleDebug
+
+   # macOS / Linux
+   ./gradlew assembleDebug
+   ```
+
+4. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Install it with Android Studio or `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+
+The app currently targets Android API 35 and declares Android API 29 as its minimum. Intercom discovery depends on Google Play services Nearby Connections. Android will request nearby-device, microphone, or location permissions when the corresponding feature needs them. Permission prompts are controlled by Android and can be declined in system settings.
+
+### Build checks
+
+```bash
+gradlew.bat assembleDebug lintDebug
+```
+
+## Current limitations
+
+- Offline maps must be downloaded before going offline; the first download and city lookup need internet. The app does not currently ship with a preloaded regional map database.
+- Map pins are local to one phone and are not shared through Intercom.
+- Nearby range, transport choice, and connection reliability vary by handset, Android version, surroundings, and battery settings. Test the exact devices and area you intend to use.
+- ATLAS is a prototype. Do not rely on it as your only emergency communication method. Morse is not encryption, and an optional PIN does not make the channel confidential.
+
+## Map data and attribution
+
+Map rendering uses [MapLibre Native](https://maplibre.org/) and [OpenFreeMap](https://openfreemap.org/). Map data is from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and is available under the Open Database License (ODbL). Interactive map attribution is displayed by the map renderer.
+
+## License
+
+ATLAS is licensed under the [Apache License 2.0](LICENSE).
+
+## Contributing
+
+For questions, support, or maintainer contact details, visit [porfyro.dev](https://porfyro.dev).
+
+Issues and pull requests are welcome. Please include Android version, device model, steps to reproduce, and logs or screenshots when reporting a problem. Avoid posting private location data, phone identifiers, or other sensitive information.
