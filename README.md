@@ -1,32 +1,44 @@
 # ATLAS
 
-**Offline maps and nearby communication for civilian preparedness.**
+**Prepared maps. Nearby communication. Useful alternatives when the usual network is gone.**
 
-When mobile data, internet access, or normal communication services are unavailable, ATLAS helps people prepare with a map saved on their phone and simple ways to stay in touch with nearby people. Download a local map before you need it, mark useful places yourself, and use a nearby radio channel for voice, text, or Morse audio.
+In a crisis, it may not be a dramatic loss of everything at once. It may be a familiar phone with no signal, a damaged connection, a power cut, or a family trying to find its way through an unfamiliar area. When internet access and everyday services cannot be counted on, having essential information already on the device can make a real difference.
 
-ATLAS is a **prototype preparedness tool**, not an emergency service. It does not replace official guidance, emergency numbers, a dedicated radio, or a tested emergency plan. Morse is a way to encode a message; it is **not encryption** and should not be treated as confidential.
-
-## Screenshots
+ATLAS is being built for that moment. Before heading out, download a map of the area to your phone. Once saved, the map can be opened without mobile data or an internet connection. It shows mapped points of interest—such as medical facilities and other local services where that information is available—and lets you add your own named pins for places that matter to your group: a meeting point, a shelter, a route marker, or a useful landmark.
 
 <p align="center">
-  <img src="docs/screenshots/offline-map-pois-dark.png" alt="Offline map around Paris with nearby points of interest visible in ATLAS dark woodland theme" width="420" />
+  <img src="docs/screenshots/offline-map-pois-dark.png" alt="ATLAS offline map in dark woodland theme with the Dr. Cordula Christoph point of interest selected; location permission is granted, but GPS is still acquiring indoors" width="520" />
   <br />
-  <sub>Offline map with mapped points of interest · dark woodland theme</sub>
+  <sub>Offline map with a selected point of interest · location permission granted; GPS fix unavailable indoors · dark woodland theme</sub>
+</p>
+
+When people are nearby but ordinary communication services are not, ATLAS can host a local Intercom channel. Phones discover one another through Google Nearby Connections, which uses supported local radio links such as Wi-Fi or Bluetooth; an internet provider or fixed broadband connection is not required for a nearby session. The channel is open by default. The person hosting it can choose to set an optional PIN for guests.
+
+The Intercom offers push-to-talk voice and in-channel text. If speaking is inconvenient, a user can send Morse audio through the channel, while another connected phone can listen and translate the tones into text. The standalone Morse screen works independently too: it can listen to audible Morse and decode it, or turn typed text into tones played through the phone speaker.
+
+<p align="center">
+  <img src="docs/screenshots/intercom-messages-dark.png" alt="ATLAS Intercom with sample nearby stations and messages in dark woodland theme" width="520" />
+  <br />
+  <sub>Sample Intercom screen · station names and messages are illustrative</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/intercom-messages-dark.png" alt="ATLAS Intercom messages in dark woodland theme" width="480" />
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/morse-send-dark.png" alt="ATLAS Morse send screen in dark woodland theme" width="480" />
+  <img src="docs/screenshots/morse-send-dark.png" alt="ATLAS Morse send screen with sample text in dark woodland theme" width="520" />
+  <br />
+  <sub>Type a message and play it as Morse · dark woodland theme</sub>
 </p>
 
-## What ATLAS can do
+### A simple example
 
-- **Prepare an offline map.** Download a 1, 2, or 3 km area while you have internet access. Open saved areas later without a data connection. The first map setup can use your location, a city search, or coordinates.
-- **Mark places that matter to you.** Add named pins to the map. Personal pins are stored on that device.
-- **Reach nearby ATLAS users.** Host or find a local Intercom channel and exchange short text messages or live push-to-talk audio. Nearby Connections chooses an available local transport; a mobile data connection or internet provider is not required for an established nearby session. Wi-Fi and Bluetooth need to be enabled as requested by Android and supported by the devices.
-- **Choose an open or PIN-gated channel.** The host may leave the PIN blank or set one for guests to enter before joining. The PIN is a channel admission check, not end-to-end message encryption.
-- **Send or decode Morse.** Use the standalone Morse screen to listen for audible tones and decode them, or enter text and play it as Morse. The Intercom also has a compact Morse tab for sending tones over the live channel or decoding received audio.
+Before a trip, a group downloads a map around its destination and checks that the places it may need are mapped. Someone adds a custom meeting point. Later, if the mobile network is unavailable, the saved map and those pins remain on that phone. Nearby group members can create an ATLAS channel, share short updates, use push-to-talk, or exchange Morse audio. Each person can still use the standalone Morse tool when they are not connected to an Intercom.
+
+The goal is straightforward: **prepare useful local information in advance, keep it on your phone, and have more than one way to communicate nearby.**
+
+## Important to know
+
+ATLAS is a **prototype preparedness app**, not an emergency service. It does not replace official instructions, emergency numbers, a dedicated radio, or a tested emergency plan. Map coverage and POI accuracy depend on the underlying map data and should be checked before relying on them. Downloads must be made before going offline, and nearby communication depends on device compatibility, radio conditions, range, and Android permissions.
+
+Morse is a signal format, **not encryption**. Anyone who can hear the tones may be able to decode them. An optional channel PIN controls who may join; it does not provide end-to-end confidentiality for channel messages.
 
 ## Use ATLAS
 
