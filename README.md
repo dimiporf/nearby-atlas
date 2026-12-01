@@ -6,12 +6,18 @@ When mobile data, internet access, or normal communication services are unavaila
 
 ATLAS is a **prototype preparedness tool**, not an emergency service. It does not replace official guidance, emergency numbers, a dedicated radio, or a tested emergency plan. Morse is a way to encode a message; it is **not encryption** and should not be treated as confidential.
 
+## Screenshots
+
 <p align="center">
-  <img src="docs/screenshots/intercom-message-received.png" alt="ATLAS Intercom with a nearby radio and received message" width="240" />
+  <img src="docs/screenshots/offline-map-pois-dark.png" alt="Offline map around Paris with nearby points of interest visible in ATLAS dark woodland theme" width="420" />
+  <br />
+  <sub>Offline map with mapped points of interest · dark woodland theme</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/intercom-messages-dark.png" alt="ATLAS Intercom messages in dark woodland theme" width="480" />
   &nbsp;&nbsp;
-  <img src="docs/screenshots/morse-send-light.png" alt="ATLAS Morse message composer" width="240" />
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/maps-location-picker.png" alt="ATLAS offline map location picker" width="240" />
+  <img src="docs/screenshots/morse-send-dark.png" alt="ATLAS Morse send screen in dark woodland theme" width="480" />
 </p>
 
 ## What ATLAS can do
