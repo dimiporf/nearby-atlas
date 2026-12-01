@@ -1,7 +1,6 @@
 package org.nearbyatlas;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.os.Bundle;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -36,6 +35,12 @@ public final class AtlasActivity extends Activity {
     private boolean mapTouched;
     private double pendingBearing = Double.NaN;
     private android.os.CancellationSignal locationRequest;
+    private final java.util.Set<MapPanel> panels = new java.util.HashSet<>();
+
+    void trackPanel(MapPanel panel, boolean shown) {
+        if (shown) panels.add(panel);
+        else panels.remove(panel);
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -59,6 +64,7 @@ public final class AtlasActivity extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         AtlasLayout.inset(this, page, 12);
+        page.setBackground(new FieldCamo(this, false, 0));
         LinearLayout header = new LinearLayout(this);
         header.addView(AtlasLayout.title(this, "ATLAS · Maps"), new LinearLayout.LayoutParams(0, -2, 1));
         android.widget.Button menu = new android.widget.Button(this);
@@ -78,7 +84,8 @@ public final class AtlasActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putBoolean("followHeading", followHeading).apply();
             applyHeadingMode();
         });
-        LinearLayout controls = new LinearLayout(this);
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 520;
+        LinearLayout controls = wide ? header : new LinearLayout(this);
         android.widget.Button filterButton = new android.widget.Button(this);
         filterButton.setText("Filters");
         AtlasLayout.icon(this, filterButton, R.drawable.ic_filter);
@@ -86,19 +93,23 @@ public final class AtlasActivity extends Activity {
             if (caption != null) caption.dismiss();
             if (map != null) map.getStyle(style -> filters.select(this, style));
         });
-        controls.addView(filterButton, new LinearLayout.LayoutParams(-1, -2));
-        page.addView(controls);
-        gpsStatus = new TextView(this);
+        controls.addView(filterButton, new LinearLayout.LayoutParams(wide ? -2 : -1, -2));
+        if (!wide) page.addView(controls);
+        gpsStatus = new TextView(this); gpsStatus.setGravity(android.view.Gravity.CENTER);
         int lcdInset = AtlasLayout.dp(this, 10);
         gpsStatus.setPadding(lcdInset, lcdInset, lcdInset, lcdInset);
         gpsStatus.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        gpsStatus.setTextColor(0xff152211);
+        gpsStatus.setTextColor(0xff2e2116);
         gpsStatus.setBackgroundResource(R.drawable.field_lcd);
-        page.addView(gpsStatus);
-        banner = new TextView(this);
-        banner.setPadding(0, 0, 0, AtlasLayout.dp(this, 8));
+        LinearLayout readouts = new LinearLayout(this);
+        readouts.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        readouts.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        readouts.addView(gpsStatus, new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0));
+        banner = new TextView(this); banner.setGravity(android.view.Gravity.CENTER);
+        banner.setPadding(AtlasLayout.dp(this, wide ? 12 : 0), 0, 0, AtlasLayout.dp(this, wide ? 0 : 8));
         banner.setText("Hold to save a pin");
-        page.addView(banner);
+        readouts.addView(banner, new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0));
+        page.addView(readouts);
         mapView = new MapView(this);
         mapView.setOnTouchListener((view, event) -> {
             int action = event.getActionMasked();
@@ -115,12 +126,15 @@ public final class AtlasActivity extends Activity {
         });
         android.widget.FrameLayout mapFrame = new android.widget.FrameLayout(this);
         mapFrame.addView(mapView, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        placeControl(mapFrame, compass, android.view.Gravity.TOP | android.view.Gravity.END, 12);
+        placeControl(mapFrame, compass, android.view.Gravity.TOP | android.view.Gravity.END, 12, 12);
         recenter = mapControl(R.drawable.ic_crosshair);
         recenter.setContentDescription("Center on my position");
         recenter.setTooltipText("Center on my position");
         recenter.setOnClickListener(view -> centerOnPosition());
-        placeControl(mapFrame, recenter, android.view.Gravity.BOTTOM | android.view.Gravity.END, 24);
+        boolean compactHeight = getResources().getConfiguration().screenHeightDp < 420;
+        placeControl(mapFrame, recenter, (compactHeight ? android.view.Gravity.TOP
+                : android.view.Gravity.BOTTOM) | android.view.Gravity.END,
+                compactHeight ? 12 : 24, compactHeight ? 72 : 12);
         page.addView(mapFrame, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
         mapView.onCreate(state);
@@ -163,17 +177,18 @@ public final class AtlasActivity extends Activity {
         int padding = AtlasLayout.dp(this, 13);
         button.setPadding(padding, padding, padding, padding);
         button.setImageResource(icon);
-        button.setColorFilter(0xffe6dca9);
+        button.setColorFilter(GlassPanel.dark(this) ? 0xffe6dca9 : 0xff61472d);
         button.setBackgroundResource(R.drawable.field_key);
         button.setElevation(AtlasLayout.dp(this, 4));
         return button;
     }
 
-    private void placeControl(android.widget.FrameLayout frame, android.view.View control, int gravity, int margin) {
+    private void placeControl(android.widget.FrameLayout frame, android.view.View control, int gravity,
+                              int verticalMargin, int endMargin) {
         int size = AtlasLayout.dp(this, 52);
         var params = new android.widget.FrameLayout.LayoutParams(size, size, gravity);
-        params.setMarginEnd(AtlasLayout.dp(this, 12));
-        params.topMargin = params.bottomMargin = AtlasLayout.dp(this, margin);
+        params.setMarginEnd(AtlasLayout.dp(this, endMargin));
+        params.topMargin = params.bottomMargin = AtlasLayout.dp(this, verticalMargin);
         frame.addView(control, params);
     }
 
@@ -197,7 +212,7 @@ public final class AtlasActivity extends Activity {
         if (map == null) return;
         String[] options = {"Download around my location", "Download around map center",
                 "Saved offline maps", "Online map"};
-        GlassPanel.show(this, "Map tools", options, index -> {
+        MapPanel.choose(this, "Map tools", options, index -> {
             switch (index) {
                 case 0: locate(); break;
                 case 1: chooseRadius(map.getCameraPosition().target); break;
@@ -214,7 +229,7 @@ public final class AtlasActivity extends Activity {
         compass.setSelected(!followHeading);
         compass.setContentDescription(label);
         compass.setTooltipText(label);
-        compass.setColorFilter(followHeading ? 0xffe6dca9 : 0xff94d29e);
+        compass.setColorFilter(GlassPanel.dark(this) ? (followHeading ? 0xffe6dca9 : 0xff94d29e) : (followHeading ? 0xff61472d : 0xff80582e));
         if (map == null) return;
         map.getUiSettings().setRotateGesturesEnabled(false);
         if (!followHeading) setBearing(0);
@@ -241,7 +256,8 @@ public final class AtlasActivity extends Activity {
             pinSource = new GeoJsonSource("pins");
             style.addSource(pinSource);
             style.addLayer(new CircleLayer("pin-dots", "pins").withProperties(
-                    circleRadius(8f), circleColor("#BC462C"), circleStrokeWidth(2f), circleStrokeColor("#FFFFFF")));
+                    circleRadius(8f), circleColor(GlassPanel.dark(this) ? "#BC462C" : "#60462F"),
+                    circleStrokeWidth(2f), circleStrokeColor("#FFFFFF")));
             updatePins();
             position.install(style);
             filters.apply(style);
@@ -255,7 +271,7 @@ public final class AtlasActivity extends Activity {
         label.setPadding(p, p / 2, p, p / 2);
         label.setText(name);
         label.setTextColor(GlassPanel.dark(this) ? 0xfff5f3e9 : 0xff213026);
-        label.setBackground(GlassPanel.surface(this, GlassPanel.dark(this) ? 0xd028332a : 0xe8f5f7ed,
+        label.setBackground(GlassPanel.surface(this, GlassPanel.dark(this) ? 0xd028332a : 0xfaf7eddb,
                 0x88748470, 16));
         caption = new android.widget.PopupWindow(label, -2, -2, false);
         caption.setTouchable(false);
@@ -303,7 +319,7 @@ public final class AtlasActivity extends Activity {
     }
 
     private void chooseRadius(LatLng center) {
-        GlassPanel.show(this, "Walking area", new String[]{"1 km radius", "2 km radius", "3 km radius"}, index -> {
+        MapPanel.choose(this, "Walking area", new String[]{"1 km radius", "2 km radius", "3 km radius"}, index -> {
                     var network = getSystemService(android.net.ConnectivityManager.class);
                     var capabilities = network.getNetworkCapabilities(network.getActiveNetwork());
                     if (capabilities == null || !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
@@ -328,9 +344,9 @@ public final class AtlasActivity extends Activity {
         }
         locationRequest = new android.os.CancellationSignal();
         var request = locationRequest;
-        AlertDialog finding = new AlertDialog.Builder(this).setMessage("Looking for a GPS fix…")
-                .setNegativeButton("Cancel", (dialog, button) -> request.cancel())
-                .setOnCancelListener(dialog -> request.cancel()).create();
+        MapPanel finding = new MapPanel(this, "Looking for a GPS fix…");
+        finding.action("Cancel", finding::cancel);
+        finding.setOnCancelListener(dialog -> request.cancel());
         finding.show();
         locations.getCurrentLocation(android.location.LocationManager.GPS_PROVIDER, request, getMainExecutor(), fix -> {
             if (request.isCanceled() || isDestroyed()) return;
@@ -350,10 +366,16 @@ public final class AtlasActivity extends Activity {
         EditText input = new EditText(this);
         input.setSingleLine();
         input.setHint("Point name");
-        new AlertDialog.Builder(this).setTitle("Save offline pin").setView(input)
-                .setNegativeButton("Cancel", null).setPositiveButton("Save", (dialog, button) -> {
+        MapPanel sheet = new MapPanel(this, "Save offline pin");
+        input.setTextColor(sheet.ink);
+        input.setHintTextColor(sheet.muted);
+        sheet.content.addView(input);
+        sheet.action("Save", () -> {
                     String name = input.getText().toString().trim();
-                    if (name.isEmpty()) return;
+                    if (name.isEmpty()) {
+                        input.setError("Enter a point name");
+                        return;
+                    }
                     try {
                         JSONObject geometry = new JSONObject().put("type", "Point")
                                 .put("coordinates", new JSONArray().put(position.getLongitude()).put(position.getLatitude()));
@@ -361,10 +383,13 @@ public final class AtlasActivity extends Activity {
                                 .put("properties", new JSONObject().put("name", name)));
                         getPreferences(MODE_PRIVATE).edit().putString("pins", pins.toString()).apply();
                         updatePins();
+                        sheet.dismiss();
                     } catch (JSONException error) {
                         Toast.makeText(this, "Pin could not be saved", Toast.LENGTH_SHORT).show();
                     }
-                }).show();
+        });
+        sheet.action("Cancel", sheet::dismiss);
+        sheet.show();
     }
 
     private void updatePins() {
@@ -395,6 +420,7 @@ public final class AtlasActivity extends Activity {
     @Override protected void onDestroy() {
         if (locationRequest != null) locationRequest.cancel();
         downloads.stop();
+        for (MapPanel panel : new java.util.ArrayList<>(panels)) panel.dismiss();
         mapView.onDestroy();
         super.onDestroy();
     }

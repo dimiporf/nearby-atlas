@@ -31,11 +31,14 @@ public final class RadioActivity extends Activity {
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private ConnectionsClient client;
     private LinearLayout root, roster, messagePanel;
-    private TextView status, hint, history, radioLed;
+    private TextView status, hint, history, radioLed, unreadIndicator;
     private EditText message;
     private Button talk, send, host, scan, messages;
     private TextView pttUp, pttOff, pttDown;
     private VolumeLever volumeLever;
+    private int unreadMessages;
+    private Dialog disconnectDialog;
+    private String disconnectTarget;
     private Dialog peerDialog;
     private boolean active, hosting, locked, micRecording;
     private String alias, hostPin = "";
@@ -49,61 +52,94 @@ public final class RadioActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(Color.rgb(27,39,30));
-        getWindow().setNavigationBarColor(Color.rgb(20,29,23));
-        getWindow().getDecorView().setSystemUiVisibility(0);
+        if (dark()) {
+            getWindow().setStatusBarColor(Color.rgb(27,39,30));
+            getWindow().setNavigationBarColor(Color.rgb(20,29,23));
+            getWindow().getDecorView().setSystemUiVisibility(0);
+        }
         client = Nearby.getConnectionsClient(this);
         alias = "ATLAS-" + UUID.randomUUID().toString().substring(0,4).toUpperCase(Locale.ROOT);
         volumeKey = getPreferences(MODE_PRIVATE).getInt("pttVolumeKey",0);
 
         root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         AtlasLayout.inset(this,root,16);
-        root.setGravity(Gravity.CENTER_VERTICAL);
-        root.setBackgroundColor(0xff181c19);
+        root.setBackground(new FieldCamo(this, false, 0));
         ScrollView faceScroll = new ScrollView(this);
-        faceScroll.setClipToPadding(false);
+        faceScroll.setFillViewport(true);
         faceScroll.setPadding(dp(7), dp(12), dp(7), dp(12));
-        root.addView(faceScroll, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(faceScroll, new LinearLayout.LayoutParams(-1, -1));
 
         LinearLayout face = new LinearLayout(this);
         face.setOrientation(LinearLayout.VERTICAL);
         face.setPadding(dp(16), dp(18), dp(16), dp(18));
-        face.setBackground(GlassPanel.surface(this, 0xff30372c, 0xff69705b, 12));
+        face.setBackground(new FieldCamo(this, true, 12));
         faceScroll.addView(face, new ScrollView.LayoutParams(-1, -2));
 
         LinearLayout header = row();
         TextView brand = title("ATLAS  /  INTERCOM");
-        brand.setTextColor(0xfff0e9ce);
+        brand.setTextColor(ink());
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        unreadIndicator = label("");
+        unreadIndicator.setTextSize(12);
+        unreadIndicator.setTextColor(dark() ? 0xfff6e8cb : 0xff49351f);
+        unreadIndicator.setBackground(GlassPanel.surface(this, dark() ? 0xff79582d : 0xffe5cea6,
+                dark() ? 0xffab8350 : 0xffac9068, 4));
+        unreadIndicator.setVisibility(View.GONE);
+        unreadIndicator.setOnClickListener(v -> messages.performClick());
+        header.addView(unreadIndicator);
         radioLed = label("RADIO");
         radioLed.setTextSize(11);
         radioLed.setCompoundDrawablePadding(dp(6));
-        radioLed.setTextColor(0xffd0cbb8);
+        radioLed.setTextColor(ink());
         header.addView(radioLed);
         face.addView(header);
+        LinearLayout controls = row();
+        controls.setGravity(Gravity.TOP);
+        LinearLayout linkPanel = new LinearLayout(this);
+        linkPanel.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout transmitPanel = new LinearLayout(this);
+        transmitPanel.setOrientation(LinearLayout.VERTICAL);
+        controls.addView(linkPanel);
+        controls.addView(transmitPanel);
+        face.addView(controls);
+        controls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,oright,ob) -> {
+            boolean wide = r - l >= dp(520);
+            int orientation = wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+            if (controls.getOrientation() == orientation && linkPanel.getLayoutParams().width == (wide ? 0 : -1)) return;
+            controls.setOrientation(orientation);
+            linkPanel.setLayoutParams(new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0);
+            size.setMarginStart(wide ? dp(16) : 0);
+            transmitPanel.setLayoutParams(size);
+        });
+        controls.setOrientation(LinearLayout.VERTICAL);
+        linkPanel.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        transmitPanel.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout grille = new LinearLayout(this);
         grille.setOrientation(LinearLayout.VERTICAL);
         grille.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         grille.setPadding(dp(12), dp(7), dp(12), dp(4));
-        grille.setBackground(GlassPanel.surface(this, 0xff292d28, 0xff444941, 9));
+        grille.setBackground(GlassPanel.surface(this, dark() ? 0xff292d28 : 0xffded8c4,
+                dark() ? 0xff444941 : 0xffb3aa91, 9));
         for (int i = 0; i < 3; i++) {
             View slot = new View(this);
-            slot.setBackground(GlassPanel.surface(this, 0xff141714, 0xff454a40, 4));
+            slot.setBackground(GlassPanel.surface(this, dark() ? 0xff141714 : 0xff8e896f,
+                    dark() ? 0xff454a40 : 0xffa39c82, 4));
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, dp(3));
             size.bottomMargin = dp(4);
             grille.addView(slot, size);
         }
-        face.addView(grille);
+        linkPanel.addView(grille);
 
         status = label("");
         status.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        status.setTextSize(17);
-        status.setTextColor(0xff152211);
+        status.setTextSize(17); status.setGravity(Gravity.CENTER);
+        status.setTextColor(0xff2e2116);
         status.setPadding(dp(12), dp(10), dp(12), dp(10));
         status.setBackgroundResource(R.drawable.field_lcd);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        addSpaced(face, status, 12);
+        addSpaced(linkPanel, status, 12);
 
         LinearLayout actions = row();
         host = action("Host");
@@ -114,11 +150,11 @@ public final class RadioActivity extends Activity {
         LinearLayout.LayoutParams findSize = new LinearLayout.LayoutParams(0, dp(48), 1);
         findSize.leftMargin = dp(8);
         actions.addView(scan, findSize);
-        addSpaced(face, actions, 8);
+        addSpaced(linkPanel, actions, 8);
 
         roster = new LinearLayout(this);
         roster.setOrientation(LinearLayout.VERTICAL);
-        face.addView(roster);
+        linkPanel.addView(roster);
 
         talk = action("Hold to talk");
         talk.setTextSize(20);
@@ -133,22 +169,22 @@ public final class RadioActivity extends Activity {
             return handled;
         });
         talk.setOnClickListener(v -> { if (locked) unlockChannel(); });
-        addSpaced(face, talk, 10);
+        addSpaced(transmitPanel, talk, 10);
         hint = label("");
         hint.setGravity(Gravity.CENTER);
         hint.setTextSize(12);
-        hint.setTextColor(0xffd0cbb8);
-        face.addView(hint);
+        hint.setTextColor(ink());
+        transmitPanel.addView(hint);
 
         TextView volumeTitle = label("VOLUME PTT");
-        volumeTitle.setTextColor(0xffd0cbb8);
-        volumeTitle.setTextSize(11);
-        face.addView(volumeTitle);
+        volumeTitle.setTextColor(ink());
+        volumeTitle.setTextSize(11); volumeTitle.setGravity(Gravity.CENTER);
+        transmitPanel.addView(volumeTitle);
         volumeLever = new VolumeLever(this);
         volumeLever.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         FrameLayout selector = new FrameLayout(this);
         selector.addView(volumeLever, new FrameLayout.LayoutParams(-1, -1));
-        face.addView(selector, new LinearLayout.LayoutParams(-1, dp(96)));
+        transmitPanel.addView(selector, new LinearLayout.LayoutParams(-1, dp(96)));
         LinearLayout volume = row();
         pttUp = pttChoice("VOL UP", KeyEvent.KEYCODE_VOLUME_UP);
         pttOff = pttChoice("OFF", 0);
@@ -175,14 +211,15 @@ public final class RadioActivity extends Activity {
         messages.setOnClickListener(v -> {
             boolean show = messagePanel.getVisibility() != View.VISIBLE;
             messagePanel.setVisibility(show ? View.VISIBLE : View.GONE);
-            messages.setText(show ? "Hide messages" : "Messages");
+            if (show) unreadMessages = 0;
+            renderMessages();
             if (show) faceScroll.post(() -> faceScroll.smoothScrollTo(0, face.getHeight()));
         });
-        addSpaced(face, messages, 12);
-        face.addView(messagePanel);
+        addSpaced(transmitPanel, messages, 12);
+        transmitPanel.addView(messagePanel);
 
         history = label("");
-        history.setTextColor(0xffe6e2d6);
+        history.setTextColor(ink());
         ScrollView historyScroll = new ScrollView(this);
         historyScroll.addView(history);
         messagePanel.addView(historyScroll, new LinearLayout.LayoutParams(-1, dp(108)));
@@ -207,7 +244,7 @@ public final class RadioActivity extends Activity {
         parent.addView(child, size);
     }
     private boolean dark(){return GlassPanel.dark(this);}
-    private int ink(){return dark()?0xffd7dfcd:0xff344333;}
+    private int ink(){return dark()?0xffd7dfcd:0xff4a3929;}
     private int dp(int n){return AtlasLayout.dp(this,n);}
     private LinearLayout row(){LinearLayout x=new LinearLayout(this);x.setOrientation(LinearLayout.HORIZONTAL);x.setGravity(Gravity.CENTER_VERTICAL);return x;}
     private TextView title(String s){TextView t=AtlasLayout.title(this,s);t.setTextSize(19);t.setLetterSpacing(.08f);return t;}
@@ -234,19 +271,27 @@ public final class RadioActivity extends Activity {
         pttOff.setSelected(volumeKey == 0);
         pttDown.setSelected(volumeKey == KeyEvent.KEYCODE_VOLUME_DOWN);
         for (TextView choice : new TextView[]{pttUp, pttOff, pttDown}) {
-            choice.setTextColor(choice.isSelected() ? 0xfff0e9ce : 0xffb7b9a7);
+            choice.setTextColor(dark() ? (choice.isSelected() ? 0xfff0e9ce : 0xffb7b9a7)
+                    : (choice.isSelected() ? 0xff412b16 : 0xff68543a));
         }
         volumeLever.setPosition(volumeKey == 0 ? 0 : volumeKey == KeyEvent.KEYCODE_VOLUME_UP ? -1 : 1);
     }
 
     private void keyStyle(Button key, boolean enabled, int fill) {
         key.setEnabled(enabled);
-        key.setTextColor(enabled ? 0xfff0e9ce : 0xffa5a7a1);
-        int edge = enabled ? 0xff858777 : 0xff595c57;
+        key.setTextColor(dark() ? (enabled ? 0xfff0e9ce : 0xffa5a7a1) : (enabled ? 0xff3c2e20 : 0xff635647));
+        int edge = dark() ? (enabled ? 0xff858777 : 0xff595c57) : 0xffa6a18b;
         key.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x33ffffff),
-                GlassPanel.surface(this, enabled ? fill : 0xff454842, edge, 4), null));
+                GlassPanel.surface(this, dark() ? (enabled ? fill : 0xff454842) : lightKeyFill(enabled, fill), edge, 4), null));
     }
+    private int lightKeyFill(boolean enabled, int fill) {
+        if (!enabled) return 0xffe7e0d3;
+        if (fill == 0xff656e4a) return 0xffe5cea6;
+        if (fill == 0xff965538 || fill == 0xff795339 || fill == 0xff79582d) return 0xffd8ba85;
+        return 0xfff7efd8;
+    }
+
     private void configureHost(){
         EditText field=new EditText(this); field.setSingleLine(true); field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         field.setHint("Optional PIN · leave blank for open channel");
@@ -268,13 +313,13 @@ public final class RadioActivity extends Activity {
         }
         hosting=asHost;active=true;alias="ATLAS-"+UUID.randomUUID().toString().substring(0,4).toUpperCase(Locale.ROOT);
         client.startAdvertising(alias,SERVICE,connections,new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
-                .addOnFailureListener(e->{line("HOST RADIO ERROR · "+e.getMessage());render();});
+                .addOnFailureListener(e->{radioEvent("HOST RADIO ERROR · "+e.getMessage());render();});
         client.startDiscovery(SERVICE,new EndpointDiscoveryCallback(){
             @Override public void onEndpointFound(String id,DiscoveredEndpointInfo info){peers.put(id,info.getEndpointName());render();}
             @Override public void onEndpointLost(String id){if(!connected.contains(id)&&!pending.contains(id))peers.remove(id);render();}
         },new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
-                .addOnFailureListener(e->{line("SCAN ERROR · "+e.getMessage());render();});
-        line((hosting?"HOST":"SCANNER")+" ACTIVE · "+alias+" · DIRECT NEARBY RADIO");render();
+                .addOnFailureListener(e->{radioEvent("SCAN ERROR · "+e.getMessage());render();});
+        radioEvent((hosting?"HOST":"SCANNER")+" ACTIVE · "+alias+" · DIRECT NEARBY RADIO");render();
     }
 
     private final ConnectionLifecycleCallback connections=new ConnectionLifecycleCallback(){
@@ -282,25 +327,83 @@ public final class RadioActivity extends Activity {
             if(!active||connected.size()+pending.size()>=4&&!pending.contains(id)){client.rejectConnection(id);return;}
             peers.put(id,info.getEndpointName());pending.add(id);
             if(hosting){
-                if(hostPin.isEmpty()){client.acceptConnection(id,payloads).addOnFailureListener(e->line("ACCEPT ERROR · "+e.getMessage()));render();}
+                if(hostPin.isEmpty()){client.acceptConnection(id,payloads).addOnFailureListener(e->radioEvent("ACCEPT ERROR · "+e.getMessage()));render();}
                 else showPinEntry(id,info.getEndpointName(),hostPin);
             }else{
                 // The host is the authority for an optional PIN; guests never invent or request one.
-                client.acceptConnection(id,payloads).addOnFailureListener(e->line("ACCEPT ERROR · "+e.getMessage()));render();
+                client.acceptConnection(id,payloads).addOnFailureListener(e->radioEvent("ACCEPT ERROR · "+e.getMessage()));render();
             }
         }
-        @Override public void onConnectionResult(String id,ConnectionResolution result){pending.remove(id);if(result.getStatus().isSuccess()){connected.add(id);line("LINK UP · "+peers.getOrDefault(id,"PEER"));}else line("LINK REFUSED OR LOST");render();}
-        @Override public void onDisconnected(String id){connected.remove(id);pending.remove(id);line("LINK DOWN · "+peers.getOrDefault(id,"PEER"));if(connected.isEmpty())stopTransmit();render();}
+        @Override public void onConnectionResult(String id,ConnectionResolution result){pending.remove(id);if(result.getStatus().isSuccess()){connected.add(id);radioEvent("LINK UP · "+peers.getOrDefault(id,"PEER"));}else radioEvent("LINK REFUSED OR LOST");render();}
+        @Override public void onDisconnected(String id) { removeLink(id); }
     };
+
+    private void removeLink(String id) {
+        boolean wasConnected = connected.remove(id);
+        pending.remove(id);
+        if (id.equals(disconnectTarget) && disconnectDialog != null) disconnectDialog.dismiss();
+        if (wasConnected) radioEvent("LINK DOWN · " + peers.getOrDefault(id, "PEER"));
+        if (connected.isEmpty()) {
+            if (incoming != null) {
+                client.cancelPayload(incoming.getId());
+                incoming.close();
+            }
+            stopTransmit();
+        } else render();
+    }
+
+    private void confirmDisconnect(String id, String name) {
+        if (!connected.contains(id) || disconnectDialog != null) return;
+        LinearLayout panel = dialogPanel("DISCONNECT RADIO?");
+        panel.addView(label("End the connection with " + name + "?"));
+        LinearLayout actions = row();
+        Button cancel = action("Keep linked");
+        Button disconnect = action("Disconnect");
+        keyStyle(cancel, true, 0xff474c43);
+        keyStyle(disconnect, true, 0xff795339);
+        actions.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
+        right.setMarginStart(dp(8));
+        actions.addView(disconnect, right);
+        addSpaced(panel, actions, 12);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        disconnectTarget = id;
+        Dialog dialog = showDialog(scroll);
+        disconnectDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (disconnectDialog == dialog) {
+                disconnectDialog = null;
+                disconnectTarget = null;
+            }
+        });
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        disconnect.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (!connected.contains(id)) return;
+            client.disconnectFromEndpoint(id);
+            removeLink(id);
+        });
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (disconnectDialog != null) sizeDialog(disconnectDialog);
+    }
 
     private void showPinEntry(String id,String name,String requiredPin){
         EditText field=new EditText(this);field.setSingleLine(true);field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);field.setHint("Host PIN");
         LinearLayout box=dialogPanel("VERIFY GUEST");box.addView(label("Enter the PIN configured on this host before accepting "+name+"."));box.addView(field);
+        TextView pinError = label("PIN does not match");
+        pinError.setGravity(Gravity.CENTER);
+        pinError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        pinError.setVisibility(View.GONE);
+        box.addView(pinError);
         LinearLayout actions=row();Button reject=action("REJECT");Button accept=action("ACCEPT");actions.addView(reject,new LinearLayout.LayoutParams(0,dp(50),1));actions.addView(accept,new LinearLayout.LayoutParams(0,dp(50),1));box.addView(actions);
         Dialog d=showDialog(box);
         d.setOnCancelListener(dialog -> {pending.remove(id);client.rejectConnection(id);render();});
         reject.setOnClickListener(v->d.cancel());
-        accept.setOnClickListener(v->{String entered=field.getText().toString().trim();if(!entered.equals(requiredPin)){field.setError("PIN DOES NOT MATCH");return;}client.acceptConnection(id,payloads).addOnFailureListener(e->line("ACCEPT ERROR · "+e.getMessage()));d.dismiss();});
+        accept.setOnClickListener(v->{String entered=field.getText().toString().trim();if(!entered.equals(requiredPin)){pinError.setVisibility(View.VISIBLE);return;}client.acceptConnection(id,payloads).addOnFailureListener(e->radioEvent("ACCEPT ERROR · "+e.getMessage()));d.dismiss();});
     }
 
     private boolean permissionsGranted(int request){
@@ -318,7 +421,7 @@ public final class RadioActivity extends Activity {
         if(needed.isEmpty()){if(request==REQ_NEARBY)begin(hosting);return;}
         requestPermissions(needed.toArray(new String[0]),request);
     }
-    @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){super.onRequestPermissionsResult(code,p,grants);boolean ok=grants.length>0;for(int g:grants)ok&=g==PackageManager.PERMISSION_GRANTED;if(!ok){line("ACCESS NOT GRANTED · TEXT RADIO CAN STILL BE USED WHEN AVAILABLE");render();return;}if(code==REQ_NEARBY)begin(hosting);else if(code==REQ_MIC){line("MIC READY · HOLD TO TRANSMIT");render();}}
+    @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){super.onRequestPermissionsResult(code,p,grants);boolean ok=grants.length>0;for(int g:grants)ok&=g==PackageManager.PERMISSION_GRANTED;if(!ok){radioEvent("ACCESS NOT GRANTED · TEXT RADIO CAN STILL BE USED WHEN AVAILABLE");render();return;}if(code==REQ_NEARBY)begin(hosting);else if(code==REQ_MIC){radioEvent("MIC READY · HOLD TO TRANSMIT");render();}}
 
     private boolean pttTouch(View v,MotionEvent e){
         switch(e.getActionMasked()){
@@ -343,10 +446,10 @@ public final class RadioActivity extends Activity {
             client.sendPayload(new ArrayList<>(connected),Payload.fromStream(input)).addOnFailureListener(e->{
                 if (outgoing != output) return;
                 stopTransmit();
-                line("VOICE LINK ERROR · "+e.getMessage());
+                radioEvent("VOICE LINK ERROR · "+e.getMessage());
             });
             captureThread=new Thread(()->capture(output),"atlas-mic");captureThread.start();render();
-        }catch(IOException e){line("MIC STREAM COULD NOT START");}
+        }catch(IOException e){radioEvent("MIC STREAM COULD NOT START");}
     }
     private void stopTransmit() {
         locked = false;
@@ -360,17 +463,33 @@ public final class RadioActivity extends Activity {
         }
         render();
     }
-    private void unlockChannel(){locked=false;gestureLocked=false;stopTransmit();hint.setText("HOLD TO TALK  ·  DRAG DOWN TO LOCK OPEN CHANNEL");line("CHANNEL LOCK RELEASED");render();}
+    private void unlockChannel(){locked=false;gestureLocked=false;stopTransmit();hint.setText("HOLD TO TALK  ·  DRAG DOWN TO LOCK OPEN CHANNEL");radioEvent("CHANNEL LOCK RELEASED");render();}
 
-    private void capture(PipedOutputStream out){AudioRecord mic=null;try(PipedOutputStream stream=out){int minimum=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(2048,minimum));if(!talking)return;mic.startRecording();if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("mic unavailable");runOnUiThread(()->{if(talking&&outgoing==out){micRecording=true;render();}});byte[] frame=new byte[640];while(talking){int n=mic.read(frame,0,frame.length);if(n<=0||!talking)break;stream.write(frame,0,n);}}catch(IOException|RuntimeException e){if(talking)runOnUiThread(()->line("MIC STREAM INTERRUPTED"));}finally{if(mic!=null)mic.release();runOnUiThread(()->{if(outgoing==out){locked=false;stopTransmit();hint.setText("HOLD TO TALK  ·  DRAG DOWN TO LOCK OPEN CHANNEL");}});}}
+    private void capture(PipedOutputStream out){AudioRecord mic=null;try(PipedOutputStream stream=out){int minimum=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(2048,minimum));if(!talking)return;mic.startRecording();if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("mic unavailable");runOnUiThread(()->{if(talking&&outgoing==out){micRecording=true;render();}});byte[] frame=new byte[640];while(talking){int n=mic.read(frame,0,frame.length);if(n<=0||!talking)break;stream.write(frame,0,n);}}catch(IOException|RuntimeException e){if(talking)runOnUiThread(()->radioEvent("MIC STREAM INTERRUPTED"));}finally{if(mic!=null)mic.release();runOnUiThread(()->{if(outgoing==out){locked=false;stopTransmit();hint.setText("HOLD TO TALK  ·  DRAG DOWN TO LOCK OPEN CHANNEL");}});}}
 
     private final PayloadCallback payloads=new PayloadCallback(){
-        @Override public void onPayloadReceived(String id,Payload payload){if(!active||!connected.contains(id)){payload.close();return;}if(payload.getType()==Payload.Type.BYTES){byte[] b=payload.asBytes();if(b!=null&&b.length<=8000)line(peers.getOrDefault(id,"PEER")+"  ›  "+new String(b,StandardCharsets.UTF_8));payload.close();}else if(payload.getType()==Payload.Type.STREAM&&!talking&&!listening){listening=true;incoming=payload;render();new Thread(()->play(payload),"atlas-play").start();}else{client.cancelPayload(payload.getId());payload.close();}}
-        @Override public void onPayloadTransferUpdate(String id,PayloadTransferUpdate u){if(u.getStatus()==PayloadTransferUpdate.Status.SUCCESS)line("DELIVERED · "+peers.getOrDefault(id,"PEER"));else if(u.getStatus()==PayloadTransferUpdate.Status.FAILURE)line("DELIVERY FAILED · "+peers.getOrDefault(id,"PEER"));}
+        @Override public void onPayloadReceived(String id,Payload payload){if(!active||!connected.contains(id)){payload.close();return;}if(payload.getType()==Payload.Type.BYTES){byte[] b=payload.asBytes();if (b != null && b.length <= 8000) receiveMessage(id, b);payload.close();}else if(payload.getType()==Payload.Type.STREAM&&!talking&&!listening){listening=true;incoming=payload;render();new Thread(()->play(payload),"atlas-play").start();}else{client.cancelPayload(payload.getId());payload.close();}}
+        @Override public void onPayloadTransferUpdate(String id,PayloadTransferUpdate u){if(u.getStatus()==PayloadTransferUpdate.Status.SUCCESS)radioEvent("DELIVERED · "+peers.getOrDefault(id,"PEER"));else if(u.getStatus()==PayloadTransferUpdate.Status.FAILURE)radioEvent("DELIVERY FAILED · "+peers.getOrDefault(id,"PEER"));}
     };
     private void play(Payload payload){AudioTrack track=null;try(InputStream src=payload.asStream().asInputStream()){int min=AudioTrack.getMinBufferSize(RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);track=new AudioTrack(AudioManager.STREAM_MUSIC,RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(2048,min),AudioTrack.MODE_STREAM);track.play();byte[] b=new byte[640];int n;while(listening&&(n=src.read(b))>0)if(track.write(b,0,n)<0)break;}catch(IOException|RuntimeException ignored){}finally{if(track!=null)track.release();payload.close();runOnUiThread(()->{incoming=null;listening=false;render();});}}
 
-    private void sendText(){String value=message.getText().toString().trim();if(value.isEmpty()||connected.isEmpty())return;String text=value;ArrayList<String> ids=new ArrayList<>(connected);client.sendPayload(ids,Payload.fromBytes(text.getBytes(StandardCharsets.UTF_8))).addOnSuccessListener(unused->line("TX QUEUED · "+text)).addOnFailureListener(e->line("SEND FAILED · "+e.getMessage()));message.setText("");}
+    private void sendText() {
+        String draft = message.getText().toString().trim();
+        if (draft.isEmpty() || connected.isEmpty()) return;
+        byte[] bytes = draft.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 8000) {
+            Toast.makeText(this, "Message is too long", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        message.setText("");
+        client.sendPayload(new ArrayList<>(connected), Payload.fromBytes(bytes))
+                .addOnSuccessListener(unused -> appendMessage("You", draft))
+                .addOnFailureListener(error -> {
+                    radioEvent("SEND FAILED");
+                    if (message.length() == 0) message.setText(draft);
+                    Toast.makeText(this, "Message could not be sent", Toast.LENGTH_SHORT).show();
+                });
+    }
     @Override public boolean onKeyDown(int key,KeyEvent e){if(key==volumeKey&&volumeKey!=0){if(e.getRepeatCount()==0)startTransmit();return true;}return super.onKeyDown(key,e);}
     @Override public boolean onKeyUp(int key,KeyEvent e){if(key==volumeKey&&volumeKey!=0){if(!locked)stopTransmit();return true;}return super.onKeyUp(key,e);}
 
@@ -395,20 +514,32 @@ public final class RadioActivity extends Activity {
         hint.setVisibility(linked ? View.VISIBLE : View.GONE);
         hint.setText(locked ? "Mic stays on until you tap" : "Hold and slide down to lock the mic");
         renderPttChoice();
-        keyStyle(messages, true, 0xff474c43);
+        renderMessages();
         keyStyle(send, linked, 0xff656e4a);
         message.setEnabled(linked);
-        message.setTextColor(linked ? 0xfff0e9ce : 0xffa5a7a1);
-        message.setHintTextColor(0xffa5a7a1);
+        message.setTextColor(ink());
+        message.setHintTextColor(dark() ? 0xffa5a7a1 : 0xff65533e);
 
         roster.removeAllViews();
+        for (String id : connected) {
+            String name = peers.getOrDefault(id, "Radio");
+            LinearLayout link = row();
+            link.addView(label(name + " · Linked"), new LinearLayout.LayoutParams(0, -2, 1));
+            Button close = action("×");
+            close.setTextSize(22);
+            close.setContentDescription("Disconnect from " + name);
+            keyStyle(close, true, 0xff474c43);
+            close.setOnClickListener(v -> confirmDisconnect(id, name));
+            link.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            addSpaced(roster, link, 5);
+        }
         for (Map.Entry<String, String> peer : peers.entrySet()) {
             String id = peer.getKey();
             String name = peer.getValue();
             if (connected.contains(id)) continue;
             if (pending.contains(id)) {
                 TextView waiting = label("Connecting to " + name + "…");
-                waiting.setTextColor(0xffd0cbb8);
+                waiting.setTextColor(ink());
                 roster.addView(waiting);
                 continue;
             }
@@ -418,7 +549,7 @@ public final class RadioActivity extends Activity {
                 pending.add(id);
                 client.requestConnection(alias, id, connections).addOnFailureListener(error -> {
                     pending.remove(id);
-                    line("LINK REQUEST FAILED · " + error.getMessage());
+                    radioEvent("LINK REQUEST FAILED · " + error.getMessage());
                     render();
                 });
                 render();
@@ -427,21 +558,59 @@ public final class RadioActivity extends Activity {
         }
     }
 
+    private void receiveMessage(String id, byte[] bytes) {
+        appendMessage(peers.getOrDefault(id, "Peer"), new String(bytes, StandardCharsets.UTF_8));
+        if (messagePanel.getVisibility() != View.VISIBLE) {
+            unreadMessages++;
+            messages.announceForAccessibility("New Intercom message");
+            renderMessages();
+        }
+    }
+
+    private void renderMessages() {
+        unreadIndicator.setVisibility(unreadMessages == 0 ? View.GONE : View.VISIBLE);
+        unreadIndicator.setText(unreadMessages + " NEW");
+        unreadIndicator.setContentDescription(unreadMessages + " new Intercom messages. Open messages.");
+        messages.setText(messagePanel.getVisibility() == View.VISIBLE ? "Hide messages"
+                : unreadMessages == 0 ? "Messages" : "Messages  ·  " + unreadMessages + " NEW");
+        keyStyle(messages, true, unreadMessages == 0 ? 0xff474c43 : 0xff79582d);
+    }
+
     private void renderLed() {
+        int[] lampColors = dark()
+                ? (active ? new int[]{0xffdcffb1, 0xff69d444, 0xff1a581d}
+                          : new int[]{0xff5d6250, 0xff363c2c, 0xff252920})
+                : (active ? new int[]{0xffffedba, 0xffdca249, 0xff9a5d19}
+                          : new int[]{0xffbfaa8c, 0xff8a755e, 0xff6d5844});
         android.graphics.drawable.GradientDrawable lamp = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                active ? new int[]{0xffdcffb1, 0xff69d444, 0xff1a581d}
-                        : new int[]{0xff5d6250, 0xff363c2c, 0xff252920});
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, lampColors);
         lamp.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        lamp.setStroke(dp(1), active ? 0xff99db70 : 0xff161a15);
+        lamp.setStroke(dp(1), dark() ? (active ? 0xff99db70 : 0xff161a15) : 0xff8a6a44);
         lamp.setBounds(0, 0, dp(13), dp(13));
         radioLed.setCompoundDrawablesRelative(lamp, null, null, null);
         radioLed.setContentDescription(active ? "Radio on" : "Radio off");
     }
     private TextView label(String text){TextView t=new TextView(this);t.setText(text);t.setTextColor(ink());t.setTextSize(14);t.setPadding(dp(8),dp(10),dp(8),dp(10));return t;}
-    private void line(String s){if(history==null)return;history.append("• "+s+"\n");if(history.length()>16000)history.setText(history.getText().subSequence(history.length()-10000,history.length()));}
-    private LinearLayout dialogPanel(String heading){LinearLayout p=new LinearLayout(this);p.setOrientation(LinearLayout.VERTICAL);p.setPadding(dp(18),dp(16),dp(18),dp(16));p.setBackground(GlassPanel.surface(this,dark()?0xff263329:0xffedf1e8,0xff829071,20));TextView h=title(heading);h.setTextColor(dark()?0xffd8cf9a:0xff314630);p.addView(h);return p;}
-    private Dialog showDialog(View content){Dialog d=new Dialog(this);d.setContentView(content);Window w=d.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.55f);d.show();w.setLayout(Math.min(dp(480),getResources().getDisplayMetrics().widthPixels-dp(36)),-2);return d;}
+    private void radioEvent(String text) {
+        android.util.Log.d("AtlasRadio", text);
+    }
 
-    @Override protected void onStop(){active=false;locked=false;stopTransmit();if(incoming!=null){client.cancelPayload(incoming.getId());incoming.close();incoming=null;}client.stopAdvertising();client.stopDiscovery();client.stopAllEndpoints();connected.clear();pending.clear();peers.clear();if(peerDialog!=null)peerDialog.dismiss();render();super.onStop();}
+    private void appendMessage(String sender, String text) {
+        if (history.length() > 0) history.append("\n");
+        history.append(sender + "  ›  " + text);
+        if (history.length() > 16000) {
+            String contents = history.getText().toString();
+            int boundary = contents.indexOf('\n', contents.length() - 10000);
+            if (boundary >= 0) history.setText(contents.substring(boundary + 1));
+        }
+    }
+    private LinearLayout dialogPanel(String heading){LinearLayout p=GlassPanel.panel(this);p.addView(title(heading));return p;}
+    private Dialog showDialog(View content){Dialog d=new Dialog(this);d.setContentView(content);Window w=d.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.55f);d.show();sizeDialog(d);return d;}
+
+    private void sizeDialog(Dialog dialog) {
+        int width = dp(getResources().getConfiguration().screenWidthDp);
+        dialog.getWindow().setLayout(Math.min(dp(480), Math.max(dp(160), width - dp(32))), -2);
+    }
+
+    @Override protected void onStop(){active=false;locked=false;stopTransmit();if(incoming!=null){client.cancelPayload(incoming.getId());incoming.close();incoming=null;}client.stopAdvertising();client.stopDiscovery();client.stopAllEndpoints();connected.clear();pending.clear();peers.clear();if(peerDialog!=null)peerDialog.dismiss();if(disconnectDialog!=null)disconnectDialog.dismiss();render();super.onStop();}
 }

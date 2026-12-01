@@ -1,15 +1,18 @@
 package org.nearbyatlas;
 
 import android.app.*;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.view.*;
 import android.widget.*;
 
 final class GlassPanel {
     static boolean dark(Activity activity) {
-        return (activity.getResources().getConfiguration().uiMode & 0x30) == 0x20;
+        return (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
     }
 
     static GradientDrawable surface(Activity activity, int fill, int stroke, int radius) {
@@ -20,34 +23,52 @@ final class GlassPanel {
         return shape;
     }
 
-    static void show(Activity activity, String title, String[] labels, java.util.function.IntConsumer callback) {
-        Dialog dialog = new Dialog(activity);
+    static LinearLayout panel(Activity activity) {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         int pad = AtlasLayout.dp(activity, 16);
         panel.setPadding(pad, pad, pad, pad);
-        panel.setBackground(surface(activity, dark(activity) ? 0xe62a342b : 0xecf0f2e8, 0x8887957b, 24));
+        panel.setBackground(new FieldCamo(activity, true, 10));
+        return panel;
+    }
+
+    static Dialog open(Activity activity, View content) {
+        Dialog dialog = new Dialog(activity);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        dialog.setContentView(scroll);
+        Window window = dialog.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        window.setDimAmount(0.5f);
+        dialog.show();
+        int available = activity.getResources().getDisplayMetrics().widthPixels;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
+            var insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            available = metrics.getBounds().width() - insets.left - insets.right;
+        }
+        int margin = AtlasLayout.dp(activity, 16);
+        window.setLayout(Math.min(AtlasLayout.dp(activity, 460), Math.max(1, available - 2 * margin)), -2);
+        return dialog;
+    }
+
+    static void show(Activity activity, String title, String[] labels, java.util.function.IntConsumer callback) {
+        LinearLayout panel = panel(activity);
         panel.addView(AtlasLayout.title(activity, title));
-        LinearLayout rows = new LinearLayout(activity);
-        rows.setOrientation(LinearLayout.VERTICAL);
+        Dialog dialog = open(activity, panel);
         for (int i = 0; i < labels.length; i++) {
             int index = i;
             Button row = new Button(activity);
             row.setAllCaps(false);
             row.setText(labels[i]);
+            row.setMinHeight(AtlasLayout.dp(activity, 48));
+            row.setBackgroundTintList(null);
             row.setOnClickListener(view -> { dialog.dismiss(); callback.accept(index); });
-            rows.addView(row);
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+            size.topMargin = AtlasLayout.dp(activity, 8);
+            panel.addView(row, size);
         }
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(rows);
-        panel.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
-        dialog.setContentView(panel);
-        Window window = dialog.getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        window.setDimAmount(0.2f);
-        dialog.show();
-        window.setLayout(Math.min(AtlasLayout.dp(activity, 460),
-                activity.getResources().getDisplayMetrics().widthPixels - 2 * pad), -2);
     }
 }

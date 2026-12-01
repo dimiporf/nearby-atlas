@@ -1,7 +1,5 @@
 package org.nearbyatlas;
 
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.os.Handler;
 import android.widget.Toast;
 import java.io.IOException;
@@ -16,12 +14,12 @@ final class MapDownloads {
     private static final long MAX_BYTES = 50_000_000;
     private static volatile Budget budget;
     private static boolean configured;
-    private final Activity screen;
+    private final AtlasActivity screen;
     private final OfflineManager manager;
     private final Handler main = new Handler(android.os.Looper.getMainLooper());
     private OfflineRegion active;
 
-    MapDownloads(Activity screen) {
+    MapDownloads(AtlasActivity screen) {
         this.screen = screen;
         manager = OfflineManager.getInstance(screen);
         configureHttp();
@@ -81,10 +79,16 @@ final class MapDownloads {
         LatLngBounds area = LatLngBounds.from(lat + dy, lon + dx, lat - dy, lon - dx);
         var definition = new OfflineTilePyramidRegionDefinition(STYLE, area, 10, 16, 1f);
         budget = new Budget();
-        AlertDialog progress = new AlertDialog.Builder(screen).setTitle("Downloading offline map")
-                .setMessage("Preparing " + km + " km around the selected point…")
-                .setNegativeButton("Cancel", (dialog, which) -> stop())
-                .setCancelable(false).create();
+        MapPanel progress = new MapPanel(screen, "Downloading offline map");
+        android.widget.TextView detail = new android.widget.TextView(screen);
+        detail.setTextColor(progress.ink);
+        detail.setText("Preparing " + km + " km around the selected point…");
+        progress.content.addView(detail);
+        progress.action("Cancel", () -> {
+            stop();
+            progress.dismiss();
+        });
+        progress.setCancelable(false);
         progress.show();
         manager.createOfflineRegion(definition, (km + " km").getBytes(StandardCharsets.UTF_8),
                 new OfflineManager.CreateOfflineRegionCallback() {
@@ -100,7 +104,7 @@ final class MapDownloads {
                                         progress.dismiss();
                                         notice("Offline map ready");
                                         ready.run();
-                                    } else progress.setMessage("Saved " + status.getCompletedResourceCount() +
+                                    } else detail.setText("Saved " + status.getCompletedResourceCount() +
                                             " resources · " + status.getCompletedResourceSize() / 1024 + " KB");
                                 });
                             }
@@ -139,14 +143,21 @@ final class MapDownloads {
                             center.getLatitude(), center.getLongitude()));
                 }
                 if (saved.isEmpty()) { notice("No saved maps yet"); return; }
-                GlassPanel.show(screen, "Saved offline maps", names.toArray(new String[0]), index -> {
+                if (screen.isFinishing() || screen.isDestroyed()) return;
+                MapPanel.choose(screen, "Saved offline maps", names.toArray(new String[0]), index -> {
                             OfflineRegion region = saved.get(index);
                             region.getStatus(new OfflineRegion.OfflineRegionStatusCallback() {
                                 @Override public void onStatus(OfflineRegionStatus status) {
                                     if (status.isComplete()) open.accept(region);
-                                    else new AlertDialog.Builder(screen).setMessage("This download is incomplete.")
-                                            .setNegativeButton("Back", null)
-                                            .setPositiveButton("Remove", (d, w) -> delete(region)).show();
+                                    else if (!screen.isFinishing() && !screen.isDestroyed()) {
+                                        MapPanel incomplete = new MapPanel(screen, "Incomplete download");
+                                        incomplete.action("Remove", () -> {
+                                            delete(region);
+                                            incomplete.dismiss();
+                                        });
+                                        incomplete.action("Back", incomplete::dismiss);
+                                        incomplete.show();
+                                    }
                                 }
                                 @Override public void onError(String error) { notice("Could not read saved map"); }
                             });

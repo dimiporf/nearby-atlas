@@ -12,10 +12,12 @@ import android.view.View;
 final class VolumeLever extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path nut = new Path();
+    private final boolean dark;
     private int position;
 
     VolumeLever(Context context) {
         super(context);
+        dark = (context.getResources().getConfiguration().uiMode & 0x30) == 0x20;
     }
 
     void setPosition(int position) {
@@ -31,14 +33,15 @@ final class VolumeLever extends View {
         float center = width / 2;
         canvas.save();
         canvas.scale(scale, scale);
-        paint.setColor(0xff171b16);
+        paint.setColor(dark ? 0xff171b16 : 0xff958d73);
         canvas.drawRoundRect(0, 1, width, 95, 6, 6, paint);
-        paint.setColor(0xff515746);
+        paint.setColor(dark ? 0xff515746 : 0xfffff8e7);
         canvas.drawRoundRect(2, 3, width - 2, 93, 5, 5, paint);
-        paint.setColor(0xff292e24);
+        paint.setColor(dark ? 0xff292e24 : 0xffece6d0);
         canvas.drawRoundRect(3, 4, width - 3, 92, 4, 4, paint);
         for (int i = -1; i <= 1; i++) {
-            paint.setColor(i == position ? 0xffdcd6ad : 0xff646b58);
+            paint.setColor(dark ? (i == position ? 0xffdcd6ad : 0xff646b58)
+                    : (i == position ? 0xff664726 : 0xff85745e));
             float x = center + i * width / 3;
             paint.setStrokeWidth(1);
             canvas.drawLine(center + i * 25, 45, x, 57, paint);

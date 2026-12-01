@@ -1,8 +1,10 @@
 <resources>
  <style name="AtlasTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-  <item name="android:windowBackground">#EDF0E7</item>
-  <item name="android:colorAccent">#445E43</item>
-  <item name="android:colorButtonNormal">#DCE5D5</item>
+  <item name="android:windowBackground">#F4EBDC</item>
+  <item name="android:statusBarColor">#F4EBDC</item>
+  <item name="android:navigationBarColor">#F4EBDC</item>
+  <item name="android:colorAccent">#866746</item>
+  <item name="android:colorButtonNormal">#E8D9BD</item>
   <item name="android:fontFamily">sans-serif-condensed</item>
   <item name="android:buttonStyle">@style/AtlasFieldKey</item>
   <item name="android:windowLightStatusBar">true</item>
@@ -10,8 +12,9 @@
  </style>
  <style name="AtlasFieldKey" parent="android:style/Widget.Material.Button">
   <item name="android:background">@drawable/field_key</item>
-  <item name="android:textColor">#F1E9CA</item>
+  <item name="android:backgroundTint">@null</item>
+  <item name="android:textColor">@color/field_key_text</item>
   <item name="android:fontFamily">sans-serif-condensed</item>
-  <item name="android:letterSpacing">0.08</item>
+  <item name="android:letterSpacing">0.08</item><item name="android:gravity">center</item><item name="android:paddingLeft">14dp</item><item name="android:paddingRight">14dp</item><item name="android:paddingTop">8dp</item><item name="android:paddingBottom">8dp</item>
  </style>
 </resources>

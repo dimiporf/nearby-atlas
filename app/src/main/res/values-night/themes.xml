@@ -1,7 +1,11 @@
 <resources>
  <style name="AtlasTheme" parent="android:style/Theme.Material.NoActionBar">
   <item name="android:windowBackground">#192019</item>
+  <item name="android:statusBarColor">#192019</item>
+  <item name="android:navigationBarColor">#192019</item>
   <item name="android:colorAccent">#D8CF9A</item>
   <item name="android:colorButtonNormal">#374336</item>
+  <item name="android:fontFamily">sans-serif-condensed</item>
+  <item name="android:buttonStyle">@style/AtlasFieldKey</item>
  </style>
 </resources>

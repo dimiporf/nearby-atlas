@@ -9,7 +9,7 @@ import android.widget.*;
 final class AtlasLayout {
     static void icon(Activity activity, Button button, int resource) {
         var drawable = activity.getDrawable(resource).mutate();
-        drawable.setTint(GlassPanel.dark(activity) ? 0xffd8cf9a : 0xff314630);
+        drawable.setTint(GlassPanel.dark(activity) ? 0xffd8cf9a : 0xff533d27);
         button.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null);
         button.setCompoundDrawablePadding(dp(activity, 6));
     }
@@ -32,10 +32,10 @@ final class AtlasLayout {
 
     static TextView title(Activity activity, String label) {
         TextView title = new TextView(activity);
-        title.setText(label);
+        title.setText(label); title.setGravity(android.view.Gravity.CENTER);
         title.setTextSize(25);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
-        title.setTextColor(GlassPanel.dark(activity) ? Color.rgb(216, 207, 154) : Color.rgb(39, 61, 39));
+        title.setTextColor(GlassPanel.dark(activity) ? Color.rgb(216, 207, 154) : Color.rgb(64, 46, 31));
         return title;
     }
 }

@@ -1,7 +1,8 @@
 package org.nearbyatlas;
 
-import android.app.AlertDialog;
+import android.content.res.ColorStateList;
 import android.content.SharedPreferences;
+import android.widget.CheckBox;
 import org.maplibre.android.maps.Style;
 import org.maplibre.android.style.expressions.Expression;
 import org.maplibre.android.style.layers.CircleLayer;
@@ -70,8 +71,10 @@ final class MapFilters {
         if (style.getSource("openmaptiles") == null) return;
         var dots = new CircleLayer(DOTS, "openmaptiles").withSourceLayer("poi").withProperties(
                 circleRadius(6f), circleColor(switchCase(
-                        any(matches(HEALTH), matches(PHARMACIES)), tint("#AD4038"), matches(WATER), tint("#287DB0"),
-                        matches(RESPONSE), tint("#A65C20"), matches(CIVIL), tint("#775393"), tint("#656C5B"))),
+                        any(matches(HEALTH), matches(PHARMACIES)), tint(dark ? "#AD4038" : "#846645"),
+                        matches(WATER), tint(dark ? "#287DB0" : "#426C82"),
+                        matches(RESPONSE), tint(dark ? "#A65C20" : "#AA8143"),
+                        matches(CIVIL), tint(dark ? "#775393" : "#746978"), tint(dark ? "#656C5B" : "#87765F"))),
                 circleStrokeColor("#FFFFFF"), circleStrokeWidth(1.5f));
         dots.setMinZoom(13);
         style.addLayer(dots);
@@ -87,16 +90,31 @@ final class MapFilters {
     void select(AtlasActivity activity, Style style) {
         boolean[] checks = new boolean[NAMES.length];
         int current = mask();
-        for (int i = 0; i < checks.length; i++) checks[i] = (current & (1 << i)) != 0;
-        new AlertDialog.Builder(activity).setTitle("Map details")
-                .setMultiChoiceItems(NAMES, checks, (dialog, which, checked) -> checks[which] = checked)
-                .setNegativeButton("Cancel", null)
-                .setNeutralButton("Hide all", (dialog, button) -> saveAndApply(style, 0))
-                .setPositiveButton("Apply", (dialog, button) -> {
-                    int mask = 0;
-                    for (int i = 0; i < checks.length; i++) if (checks[i]) mask |= 1 << i;
-                    saveAndApply(style, mask);
-                }).show();
+        MapPanel sheet = new MapPanel(activity, "Map details");
+        for (int i = 0; i < checks.length; i++) {
+            int index = i;
+            checks[i] = (current & (1 << i)) != 0;
+            CheckBox row = new CheckBox(activity);
+            row.setMinHeight(AtlasLayout.dp(activity, 48));
+            row.setText(NAMES[i]);
+            row.setTextColor(sheet.ink);
+            row.setButtonTintList(ColorStateList.valueOf(sheet.ink));
+            row.setChecked(checks[i]);
+            row.setOnCheckedChangeListener((button, checked) -> checks[index] = checked);
+            sheet.content.addView(row);
+        }
+        sheet.action("Apply", () -> {
+            int mask = 0;
+            for (int i = 0; i < checks.length; i++) if (checks[i]) mask |= 1 << i;
+            saveAndApply(style, mask);
+            sheet.dismiss();
+        });
+        sheet.action("Hide all", () -> {
+            saveAndApply(style, 0);
+            sheet.dismiss();
+        });
+        sheet.action("Cancel", sheet::dismiss);
+        sheet.show();
     }
 
     private int mask() {

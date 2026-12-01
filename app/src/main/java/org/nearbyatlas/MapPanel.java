@@ -1,0 +1,87 @@
+package org.nearbyatlas;
+
+import android.app.Dialog;
+
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+
+/** A scrollable map sheet whose controls remain reachable in landscape and at large font sizes. */
+final class MapPanel extends Dialog {
+    final LinearLayout content;
+    final int ink;
+    final int muted;
+    private final AtlasActivity activity;
+
+    MapPanel(AtlasActivity activity, String title) {
+        super(activity);
+        this.activity = activity;
+        boolean dark = GlassPanel.dark(activity);
+        ink = dark ? 0xffeee9d5 : 0xff362a1e;
+        muted = dark ? 0xffc7c9b6 : 0xff5d4d3a;
+        content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int pad = AtlasLayout.dp(activity, 16);
+        content.setPadding(pad, pad, pad, pad);
+        content.setBackground(new FieldCamo(activity, true, 8));
+        var heading = AtlasLayout.title(activity, title);
+        heading.setTextColor(ink);
+        content.addView(heading);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(content);
+        setContentView(scroll);
+    }
+
+    void action(String label, Runnable onClick) {
+        Button button = new Button(activity);
+        button.setText(label);
+        button.setMinHeight(AtlasLayout.dp(activity, 48));
+        button.setBackgroundTintList(null);
+        button.setBackgroundResource(R.drawable.field_key);
+
+        button.setOnClickListener(v -> onClick.run());
+        var size = new LinearLayout.LayoutParams(-1, -2);
+        size.topMargin = AtlasLayout.dp(activity, 6);
+        content.addView(button, size);
+    }
+
+    @Override public void show() {
+        Window window = getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND |
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        window.setDimAmount(.5f);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        super.show();
+        int available = Math.max(1, activity.getResources().getDisplayMetrics().widthPixels - AtlasLayout.dp(activity, 32));
+        window.setLayout(Math.min(AtlasLayout.dp(activity, 460), available), -2);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        activity.trackPanel(this, true);
+    }
+
+    @Override protected void onStop() {
+        activity.trackPanel(this, false);
+        super.onStop();
+    }
+
+    static void choose(AtlasActivity activity, String title, String[] choices,
+                       java.util.function.IntConsumer onChoice) {
+        MapPanel sheet = new MapPanel(activity, title);
+        for (int i = 0; i < choices.length; i++) {
+            int index = i;
+            sheet.action(choices[i], () -> {
+                sheet.dismiss();
+                onChoice.accept(index);
+            });
+        }
+        sheet.action("Cancel", sheet::dismiss);
+        sheet.show();
+    }
+}
