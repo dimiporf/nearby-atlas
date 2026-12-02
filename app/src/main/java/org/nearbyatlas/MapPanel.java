@@ -20,6 +20,7 @@ final class MapPanel extends Dialog {
     String savedRadius;
     private final AtlasActivity activity;
     private final int maxWidth;
+    private final LinearLayout frame;
 
     MapPanel(AtlasActivity activity, String title) {
         this(activity, title, 460);
@@ -42,19 +43,35 @@ final class MapPanel extends Dialog {
         content.setSaveEnabled(true);
         int pad = AtlasLayout.dp(activity, 16);
         content.setPadding(pad, pad, pad, pad);
-        content.setBackground(new FieldCamo(activity, true, 8));
+        frame = new LinearLayout(activity);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        frame.setBackground(new FieldCamo(activity, true, 8));
         if (title != null) {
             var heading = AtlasLayout.title(activity, title);
             heading.setTextColor(ink);
+            heading.setAccessibilityHeading(true);
             content.addView(heading);
         }
         ScrollView scroll = new ScrollView(activity);
         scroll.setSaveEnabled(true);
         scroll.addView(content);
-        setContentView(scroll);
+        frame.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
+        setContentView(frame);
     }
 
     void action(String label, Runnable onClick) {
+        addAction(content, label, onClick);
+    }
+
+    void footerAction(String label, Runnable onClick) {
+        LinearLayout footer = new LinearLayout(activity);
+        int inset = AtlasLayout.dp(activity, 16);
+        footer.setPadding(inset, 0, inset, inset);
+        frame.addView(footer);
+        addAction(footer, label, onClick);
+    }
+
+    private void addAction(LinearLayout parent, String label, Runnable onClick) {
         Button button = new Button(activity);
         button.setText(label);
         button.setMinHeight(AtlasLayout.dp(activity, 48));
@@ -64,7 +81,7 @@ final class MapPanel extends Dialog {
         button.setOnClickListener(v -> onClick.run());
         var size = new LinearLayout.LayoutParams(-1, -2);
         size.topMargin = AtlasLayout.dp(activity, 6);
-        content.addView(button, size);
+        parent.addView(button, size);
     }
 
     @Override public void show() {

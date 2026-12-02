@@ -3,8 +3,10 @@ package org.nearbyatlas;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.TouchDelegate;
 import android.view.View;
 import android.widget.*;
 
@@ -37,6 +39,7 @@ public final class HomeActivity extends Activity {
         content.addView(brand, brandBounds);
 
         ImageView emblem = new ImageView(this);
+        emblem.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         emblem.setImageResource(R.drawable.ic_atlas);
         int size = AtlasLayout.dp(this, wide ? 96 : shortWindow ? 56 : 88);
         emblem.setBackground(GlassPanel.surface(this, dark ? 0x99243125 : 0xfff3e7d2,
@@ -86,6 +89,7 @@ public final class HomeActivity extends Activity {
         content.addView(panel, bounds);
         Button button = new Button(this);
         button.setText(name);
+        button.setContentDescription(name + ". " + detail);
         button.setMinHeight(AtlasLayout.dp(this, 48));
         button.setBackgroundTintList(null);
         button.setGravity(Gravity.CENTER);
@@ -110,7 +114,10 @@ public final class HomeActivity extends Activity {
         TextView description = new TextView(this);
         description.setText(detail); description.setGravity(Gravity.CENTER);
         description.setTextColor(dark ? 0xffc7c9b6 : 0xff594a38);
+        description.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         description.setPadding(pad, AtlasLayout.dp(this, 6), pad, 0);
         panel.addView(description);
+        panel.addOnLayoutChangeListener((card, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                card.setTouchDelegate(new TouchDelegate(new Rect(0, 0, right - left, bottom - top), button)));
     }
 }

@@ -104,7 +104,7 @@ final class MapFilters {
             row.setOnCheckedChangeListener((button, checked) -> checks[index] = checked);
             sheet.content.addView(row);
         }
-        sheet.action("Apply", () -> {
+        sheet.footerAction("Apply", () -> {
             int mask = 0;
             for (int i = 0; i < checks.length; i++) if (checks[i]) mask |= 1 << i;
             saveAndApply(style, mask);

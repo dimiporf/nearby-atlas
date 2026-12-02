@@ -19,6 +19,8 @@ import java.util.List;
 public final class MorseActivity extends Activity {
     private static final String PREFERENCES = "morse";
     private static final int MIC_PERMISSION = 17;
+    private static final int[] SPEEDS = {10, 12, 15, 20, 25};
+    private static final int[] LEGACY_SPEEDS = {10, 15, 20, 25};
     private LinearLayout receive, send;
     private volatile boolean repeatPlayback;
     private Button receiveTab, sendTab, listen, play;
@@ -66,7 +68,7 @@ public final class MorseActivity extends Activity {
         speed = new Spinner(this);
         speed.setContentDescription("Morse speed");
         speed.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"10 WPM", "15 WPM", "20 WPM", "25 WPM"}) {
+                new String[]{"10 WPM", "12 WPM", "15 WPM", "20 WPM", "25 WPM"}) {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 TextView view = (TextView) super.getView(position, recycled, parent);
                 view.setTextColor(ink);
@@ -82,10 +84,18 @@ public final class MorseActivity extends Activity {
             }
         });
         speed.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ink));
-        speed.setSelection(getSharedPreferences(PREFERENCES, MODE_PRIVATE).getInt("speedIndex", 1));
+        android.content.SharedPreferences preferences = getSharedPreferences(PREFERENCES, MODE_PRIVATE);
+        int savedWpm = preferences.getInt("speedWpm", -1);
+        if (savedWpm < 0) {
+            int oldIndex = Math.max(0, Math.min(LEGACY_SPEEDS.length - 1,
+                    preferences.getInt("speedIndex", 1)));
+            savedWpm = LEGACY_SPEEDS[oldIndex];
+            preferences.edit().putInt("speedWpm", savedWpm).apply();
+        }
+        speed.setSelection(speedIndex(savedWpm));
         speed.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit().putInt("speedIndex", position).apply();
+                preferences.edit().putInt("speedWpm", SPEEDS[position]).apply();
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
@@ -97,7 +107,7 @@ public final class MorseActivity extends Activity {
         LinearLayout receiveOutput = column();
         addPanels(receive, receiveOutput, receiveControls, wide);
         TextView instruction = new TextView(this);
-        instruction.setText("Match the sender’s speed and place the phone near the Morse tone.");
+        instruction.setText("Match the sender’s speed. Start listening, then play the tone nearby.");
         instruction.setTextColor(muted); instruction.setGravity(Gravity.CENTER);
         addSpaced(receiveControls, instruction);
         listen = button("Start listening", this::toggleListening);
@@ -182,8 +192,8 @@ public final class MorseActivity extends Activity {
 
     private void addPanels(LinearLayout parent, LinearLayout first, LinearLayout second, boolean wide) {
         if (!wide) {
-            parent.addView(first);
             parent.addView(second);
+            parent.addView(first);
             return;
         }
         parent.setOrientation(LinearLayout.HORIZONTAL);
@@ -235,8 +245,23 @@ public final class MorseActivity extends Activity {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw new SecurityException("Microphone permission is unavailable");
         }
-        AudioRecord recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(buffer, 2048));
+        AudioManager audio = getSystemService(AudioManager.class);
+        boolean supportsUnprocessed = audio != null && "true".equalsIgnoreCase(
+                audio.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED));
+        int source = supportsUnprocessed ? MediaRecorder.AudioSource.UNPROCESSED
+                : MediaRecorder.AudioSource.VOICE_RECOGNITION;
+        android.util.Log.i("ATLAS_MORSE_TEST", "unprocessed=" + supportsUnprocessed + " inputSource=" + source);
+        AudioRecord recorder = new AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, Math.max(buffer, 2048));
+        if (recorder.getState() != AudioRecord.STATE_INITIALIZED && source != MediaRecorder.AudioSource.MIC) {
+            recorder.release();
+            recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, Math.max(buffer, 2048));
+        }
+        if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+            recorder.release();
+            throw new IllegalStateException("Microphone input unavailable");
+        }
         Thread session = Thread.currentThread();
         try {
             short[] frame = new short[MorseDetector.FRAME];
@@ -244,12 +269,16 @@ public final class MorseActivity extends Activity {
                 if (worker != session) return;
                 if (decoded.length() >= 4000) decoded.setText(decoded.getText().subSequence(1000, decoded.length()));
                 decoded.append(text);
-            }));
+            }), true);
             recorder.startRecording();
             while (worker == session) {
-                int count = recorder.read(frame, 0, frame.length, AudioRecord.READ_BLOCKING);
-                if (count < 0) throw new IllegalStateException("Microphone input failed");
-                if (count == frame.length) detector.accept(frame);
+                int filled = 0;
+                while (worker == session && filled < frame.length) {
+                    int count = recorder.read(frame, filled, frame.length - filled, AudioRecord.READ_BLOCKING);
+                    if (count < 0) throw new IllegalStateException("Microphone input failed");
+                    filled += count;
+                }
+                if (filled == frame.length) detector.accept(frame);
             }
         } finally {
             recorder.release();
@@ -349,7 +378,12 @@ public final class MorseActivity extends Activity {
     }
 
     private boolean current() { return worker == Thread.currentThread(); }
-    private int wordsPerMinute() { return 10 + 5 * speed.getSelectedItemPosition(); }
+    private int wordsPerMinute() { return SPEEDS[speed.getSelectedItemPosition()]; }
+
+    private static int speedIndex(int wordsPerMinute) {
+        for (int i = 0; i < SPEEDS.length; i++) if (SPEEDS[i] == wordsPerMinute) return i;
+        return 2;
+    }
 
     private void stopAudio() {
         worker = null;

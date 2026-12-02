@@ -26,6 +26,7 @@ public final class AtlasActivity extends Activity {
     private MapAreaPicker areaPicker;
     private boolean areaPickerFirst;
     private TextView banner;
+    private android.widget.Button filterButton;
     private android.widget.ImageButton compass, recenter;
     private MapHeading heading;
     private LivePosition position;
@@ -73,6 +74,7 @@ public final class AtlasActivity extends Activity {
         header.addView(AtlasLayout.title(this, "ATLAS · Maps"), new LinearLayout.LayoutParams(0, -2, 1));
         android.widget.Button menu = new android.widget.Button(this);
         menu.setText("Map tools");
+        menu.setEnabled(false);
         AtlasLayout.icon(this, menu, R.drawable.ic_map_tools);
         menu.setOnClickListener(view -> openMenu());
         header.addView(menu);
@@ -90,7 +92,8 @@ public final class AtlasActivity extends Activity {
         });
         boolean wide = getResources().getConfiguration().screenWidthDp >= 520;
         LinearLayout controls = wide ? header : new LinearLayout(this);
-        android.widget.Button filterButton = new android.widget.Button(this);
+        filterButton = new android.widget.Button(this);
+        filterButton.setEnabled(false);
         filterButton.setText("Filters");
         AtlasLayout.icon(this, filterButton, R.drawable.ic_filter);
         filterButton.setOnClickListener(view -> {
@@ -111,7 +114,7 @@ public final class AtlasActivity extends Activity {
         readouts.addView(gpsStatus, new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0));
         banner = new TextView(this); banner.setGravity(android.view.Gravity.CENTER);
         banner.setPadding(AtlasLayout.dp(this, wide ? 12 : 0), 0, 0, AtlasLayout.dp(this, wide ? 0 : 8));
-        banner.setText("Hold to save a pin");
+        banner.setText("Loading map…");
         readouts.addView(banner, new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 1 : 0));
         page.addView(readouts);
         mapView = new MapView(this);
@@ -141,9 +144,12 @@ public final class AtlasActivity extends Activity {
                 compactHeight ? 12 : 24, compactHeight ? 72 : 12);
         page.addView(mapFrame, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
+        mapView.addOnDidFailLoadingMapListener(error ->
+                banner.setText("Map unavailable · Open Map tools to choose another map"));
         mapView.onCreate(state);
         mapView.getMapAsync(ready -> {
             map = ready;
+            menu.setEnabled(true);
             map.getUiSettings().setRotateGesturesEnabled(true);
             map.getUiSettings().setTiltGesturesEnabled(true);
             map.getUiSettings().setCompassEnabled(false);
@@ -265,7 +271,8 @@ public final class AtlasActivity extends Activity {
         position.detach();
         MapLibre.setConnected(offline ? Boolean.FALSE : null);
         getPreferences(MODE_PRIVATE).edit().putBoolean("openOffline", offline).apply();
-        banner.setText(offline ? "Offline · Hold to save a pin" : "Online · Hold to save a pin");
+        filterButton.setEnabled(false);
+        banner.setText(offline ? "Loading offline map…" : "Loading online map…");
         map.setStyle(new Style.Builder().fromUri(MapDownloads.STYLE), style -> {
             filters.install(style, GlassPanel.dark(this));
             pinSource = new GeoJsonSource("pins");
@@ -276,6 +283,8 @@ public final class AtlasActivity extends Activity {
             updatePins();
             position.install(style);
             filters.apply(style);
+            filterButton.setEnabled(true);
+            banner.setText(offline ? "Offline · Hold to save a pin" : "Online · Hold to save a pin");
         });
     }
 

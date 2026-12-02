@@ -93,6 +93,15 @@ final class MapAreaPicker {
         int number = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED;
         latitude = field("Latitude", number);
         longitude = field("Longitude", number);
+        latitude.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        longitude.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        longitude.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            useCoordinates();
+            return true;
+        });
         LinearLayout inputs = new LinearLayout(activity);
         inputs.addView(latitude, cell(0));
         inputs.addView(longitude, cell(8));
@@ -205,16 +214,22 @@ final class MapAreaPicker {
     }
 
     private void useCoordinates() {
+        Double lat = coordinate(latitude, 85);
+        if (lat == null) return;
+        Double lon = coordinate(longitude, 180);
+        if (lon != null) use(new LatLng(lat, lon));
+    }
+
+    private Double coordinate(EditText field, int limit) {
         try {
-            double lat = Double.parseDouble(latitude.getText().toString().trim().replace(',', '.'));
-            double lon = Double.parseDouble(longitude.getText().toString().trim().replace(',', '.'));
-            if (!Double.isFinite(lat) || !Double.isFinite(lon) || Math.abs(lat) >= 85 || Math.abs(lon) >= 180) {
-                throw new NumberFormatException();
-            }
-            use(new LatLng(lat, lon));
-        } catch (NumberFormatException error) {
-            showMessage("Enter valid decimal latitude and longitude.");
+            double value = Double.parseDouble(field.getText().toString().trim().replace(',', '.'));
+            if (Double.isFinite(value) && Math.abs(value) < limit) return value;
+        } catch (NumberFormatException ignored) {
+            // Empty and malformed values use the same field-specific prompt.
         }
+        field.requestFocus();
+        field.setError(field.getHint() + " must be greater than -" + limit + " and less than " + limit + ".");
+        return null;
     }
 
     private void use(LatLng center) {

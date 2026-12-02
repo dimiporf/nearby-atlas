@@ -32,6 +32,7 @@ final class AtlasLayout {
 
     static TextView title(Activity activity, String label) {
         TextView title = new TextView(activity);
+        title.setAccessibilityHeading(true);
         title.setText(label); title.setGravity(android.view.Gravity.CENTER);
         title.setTextSize(25);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
