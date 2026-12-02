@@ -115,6 +115,8 @@ ATLAS is licensed under the [Apache License 2.0](LICENSE).
 
 ## Contributing
 
+See the [developer documentation](DOCUMENTATION.md) for the architecture, source files, and feature flows.
+
 For questions, support, or maintainer contact details, visit [porfyro.dev](https://porfyro.dev).
 
 Issues and pull requests are welcome. Please include Android version, device model, steps to reproduce, and logs or screenshots when reporting a problem. Avoid posting private location data, phone identifiers, or other sensitive information.
