@@ -26,7 +26,10 @@ public final class AtlasActivity extends Activity {
     private MapAreaPicker areaPicker;
     private boolean areaPickerFirst;
     private TextView banner;
-    private android.widget.Button filterButton;
+    private android.widget.Button filterButton, addPinButton;
+    private boolean placingPin, offlineMap;
+    private EditText pinName;
+    private LatLng draftPoint;
     private android.widget.ImageButton compass, recenter;
     private MapHeading heading;
     private LivePosition position;
@@ -60,7 +63,7 @@ public final class AtlasActivity extends Activity {
             if (map != null && followHeading && !mapTouched) setBearing(position.trueBearing(bearing));
         });
         try {
-            pins = new JSONArray(getPreferences(MODE_PRIVATE).getString("pins", "[]"));
+            pins = new JSONArray(getSharedPreferences(AtlasActivity.class.getSimpleName(), MODE_PRIVATE).getString("pins", "[]"));
         } catch (JSONException error) {
             pins = new JSONArray();
             Toast.makeText(this, "Saved pins could not be read", Toast.LENGTH_LONG).show();
@@ -133,6 +136,16 @@ public final class AtlasActivity extends Activity {
         });
         android.widget.FrameLayout mapFrame = new android.widget.FrameLayout(this);
         mapFrame.addView(mapView, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        addPinButton = new android.widget.Button(this);
+        addPinButton.setText("Add pin");
+        addPinButton.setEnabled(false);
+        addPinButton.setMinHeight(AtlasLayout.dp(this, 48));
+        addPinButton.setOnClickListener(v -> setPlacingPin(!placingPin));
+        var pinBounds = new android.widget.FrameLayout.LayoutParams(-2, -2,
+                android.view.Gravity.TOP | android.view.Gravity.START);
+        pinBounds.topMargin = AtlasLayout.dp(this, 12);
+        pinBounds.setMarginStart(AtlasLayout.dp(this, 12));
+        mapFrame.addView(addPinButton, pinBounds);
         placeControl(mapFrame, compass, android.view.Gravity.TOP | android.view.Gravity.END, 12, 12);
         recenter = mapControl(R.drawable.ic_crosshair);
         recenter.setContentDescription("Center on my position");
@@ -172,12 +185,18 @@ public final class AtlasActivity extends Activity {
             }
             map.addOnMapLongClickListener(position -> {
                     if (pinSource == null) return false;
+                    setPlacingPin(false);
                     addPin(position);
                     return true;
                 });
                 map.addOnMapClickListener(position -> {
+                    if (placingPin && pinSource != null) {
+                        setPlacingPin(false);
+                        addPin(position);
+                        return true;
+                    }
                     var hits = map.queryRenderedFeatures(map.getProjection().toScreenLocation(position),
-                            "pin-dots", MapFilters.DOTS, MapFilters.LABELS);
+                            "pin-names", "pin-dots", MapFilters.DOTS, MapFilters.LABELS);
                     if (hits.isEmpty()) return false;
                     var hit = hits.get(0);
                     String name = hit.getStringProperty("name");
@@ -267,6 +286,10 @@ public final class AtlasActivity extends Activity {
     }
 
     private void showMap(boolean offline) {
+        offlineMap = offline;
+        placingPin = false;
+        addPinButton.setText("Add pin");
+        addPinButton.setEnabled(false);
         pinSource = null;
         position.detach();
         MapLibre.setConnected(offline ? Boolean.FALSE : null);
@@ -278,13 +301,21 @@ public final class AtlasActivity extends Activity {
             pinSource = new GeoJsonSource("pins");
             style.addSource(pinSource);
             style.addLayer(new CircleLayer("pin-dots", "pins").withProperties(
-                    circleRadius(8f), circleColor(GlassPanel.dark(this) ? "#BC462C" : "#60462F"),
-                    circleStrokeWidth(2f), circleStrokeColor("#FFFFFF")));
+                    circleRadius(12f), circleColor("#A54021"),
+                    circleStrokeWidth(3f), circleStrokeColor("#FFF4D8")));
+            style.addLayer(new CircleLayer("pin-centers", "pins").withProperties(
+                    circleRadius(3.5f), circleColor("#FFF4D8")));
+            style.addLayer(new org.maplibre.android.style.layers.SymbolLayer("pin-names", "pins").withProperties(
+                    textField(org.maplibre.android.style.expressions.Expression.get("name")),
+                    textFont(new String[]{"Noto Sans Regular"}), textSize(15f),
+                    textAnchor("top"), textOffset(new Float[]{0f, 1.15f}),
+                    textColor("#32271D"), textHaloColor("#FFF4D8"), textHaloWidth(2f)));
             updatePins();
             position.install(style);
             filters.apply(style);
             filterButton.setEnabled(true);
-            banner.setText(offline ? "Offline · Hold to save a pin" : "Online · Hold to save a pin");
+            addPinButton.setEnabled(true);
+            setPlacingPin(false);
         });
     }
 
@@ -509,15 +540,44 @@ public final class AtlasActivity extends Activity {
         if (code == 12) { position.start(); refreshLocation(); }
     }
 
+    private void setPlacingPin(boolean placing) {
+        placingPin = placing;
+        addPinButton.setText(placing ? "Cancel pin" : "Add pin");
+        banner.setText(placing ? "Tap the map to place your pin"
+                : offlineMap ? "Offline · Hold to save a pin" : "Online · Hold to save a pin");
+    }
+
     private void addPin(LatLng position) {
+        addPin(position, "Pin " + (pins.length() + 1));
+    }
+
+    private void addPin(LatLng position, String draft) {
         EditText input = new EditText(this);
         input.setSingleLine();
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         input.setHint("Point name");
         MapPanel sheet = new MapPanel(this, "Save offline pin");
         input.setTextColor(sheet.ink);
         input.setHintTextColor(sheet.muted);
+        TextView coordinates = new TextView(this);
+        coordinates.setText(String.format(java.util.Locale.getDefault(), "%.5f°, %.5f°",
+                position.getLatitude(), position.getLongitude()));
+        coordinates.setTextColor(sheet.muted);
+        sheet.content.addView(coordinates);
+        input.setText(draft);
+        input.setSelectAllOnFocus(true);
+        input.setBackground(GlassPanel.surface(this, GlassPanel.dark(this) ? 0xff30372c : 0xfffbf4e7, sheet.muted, 6));
+        int pad = AtlasLayout.dp(this, 12);
+        input.setPadding(pad, pad, pad, pad);
+        input.setContentDescription("Pin name");
+        pinName = input;
+        draftPoint = position;
+        sheet.setOnDismissListener(dialog -> {
+            if (pinName == input) { pinName = null; draftPoint = null; }
+        });
         sheet.content.addView(input);
-        sheet.action("Save", () -> {
+        sheet.actionPair("Save pin", () -> {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) {
                         input.setError("Enter a point name");
@@ -528,14 +588,14 @@ public final class AtlasActivity extends Activity {
                                 .put("coordinates", new JSONArray().put(position.getLongitude()).put(position.getLatitude()));
                         pins.put(new JSONObject().put("type", "Feature").put("geometry", geometry)
                                 .put("properties", new JSONObject().put("name", name)));
-                        getPreferences(MODE_PRIVATE).edit().putString("pins", pins.toString()).apply();
-                        updatePins();
+                        getSharedPreferences(AtlasActivity.class.getSimpleName(), MODE_PRIVATE).edit().putString("pins", pins.toString()).apply();
+                        if (pinSource != null) updatePins();
                         sheet.dismiss();
+                        showCaption("Saved · " + name);
                     } catch (JSONException error) {
                         Toast.makeText(this, "Pin could not be saved", Toast.LENGTH_SHORT).show();
                     }
-        });
-        sheet.action("Cancel", sheet::dismiss);
+        }, "Cancel", sheet::dismiss);
         sheet.show();
     }
 
@@ -593,6 +653,14 @@ public final class AtlasActivity extends Activity {
                 return pickerState;
             }
         }
+        if (pinName != null && draftPoint != null) {
+            Bundle draft = new Bundle();
+            draft.putString("type", "pin");
+            draft.putString("name", pinName.getText().toString());
+            draft.putDouble("lat", draftPoint.getLatitude());
+            draft.putDouble("lon", draftPoint.getLongitude());
+            return draft;
+        }
         MapPanel active = panels.stream().filter(MapPanel::isShowing).findFirst().orElse(null);
         if (active == null) return null;
         Bundle snapshot = new Bundle();
@@ -609,7 +677,9 @@ public final class AtlasActivity extends Activity {
     private void restorePanel(Bundle state) {
         if (state == null || !canShowSetup()) return;
         String type = state.getString("type", "picker");
-        if (type.equals("picker")) {
+        if (type.equals("pin")) {
+            addPin(new LatLng(state.getDouble("lat"), state.getDouble("lon")), state.getString("name", ""));
+        } else if (type.equals("picker")) {
             areaPickerFirst = state.getBoolean("first");
             areaPicker = new MapAreaPicker(this, areaPickerFirst, center -> {
                 if (areaPickerFirst) useDefaultArea(center);

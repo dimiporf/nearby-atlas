@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <application android:label="ATLAS" android:icon="@drawable/ic_atlas" android:theme="@style/AtlasTheme" android:allowBackup="false">
         <activity android:name=".RadioActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".CompassActivity" android:exported="false"/>
         <activity android:name=".MorseActivity" android:exported="false"/>
         <activity android:name=".AtlasActivity" android:exported="false"/>
         <activity android:name=".HomeActivity" android:exported="true">

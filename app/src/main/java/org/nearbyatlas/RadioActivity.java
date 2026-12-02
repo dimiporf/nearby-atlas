@@ -361,7 +361,8 @@ public final class RadioActivity extends Activity {
             android.view.WindowInsets insets = root.getRootWindowInsets();
             boolean keyboardOpen = android.os.Build.VERSION.SDK_INT >= 30 && insets != null
                     && insets.isVisible(android.view.WindowInsets.Type.ime());
-            boolean shortDock = dockOpen && (keyboardOpen || available < dp(520));
+            boolean shortDock = available > 0 && ((width >= dp(520) && available < dp(420))
+                    || (dockOpen && (keyboardOpen || available < dp(520))));
             if (compact[0] != shortDock) {
                 compact[0] = shortDock;
                 ((LinearLayout) tools.getParent()).removeView(tools);
@@ -472,7 +473,8 @@ public final class RadioActivity extends Activity {
 
     private void configureHost(){
         EditText field=new EditText(this); field.setSingleLine(true); field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        field.setHint("Optional PIN Â· leave blank for open channel");
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setHint("Optional PIN");
         field.setText(hostPin);
         LinearLayout box=dialogPanel("HOST CHANNEL");
         box.addView(label("Set an optional guest PIN. With no PIN, guests join without a verification code."));
@@ -621,7 +623,7 @@ public final class RadioActivity extends Activity {
     }
 
     private void showPinEntry(String id,String name,String requiredPin){
-        EditText field=new EditText(this);field.setSingleLine(true);field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);field.setHint("Host PIN");
+        EditText field=new EditText(this);field.setSingleLine(true);field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);field.setHint("Host PIN");
         LinearLayout box=dialogPanel("VERIFY GUEST");box.addView(label("Enter the PIN configured on this host before accepting "+name+"."));box.addView(field);
         TextView pinError = label("PIN does not match");
         pinError.setGravity(Gravity.CENTER);
@@ -1417,7 +1419,24 @@ public final class RadioActivity extends Activity {
         if (follow && messagePanel.getVisibility() == View.VISIBLE) scrollHistoryToEnd();
     }
     private LinearLayout dialogPanel(String heading){LinearLayout p=GlassPanel.panel(this);p.addView(title(heading));return p;}
-    private Dialog showDialog(View content){Dialog d=new Dialog(this);d.setContentView(content);Window w=d.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.55f);d.show();sizeDialog(d);return d;}
+    private Dialog showDialog(View content) {
+        Dialog dialog = new Dialog(this);
+        if (!(content instanceof ScrollView)) {
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(content);
+            content = scroll;
+        }
+        dialog.setContentView(content);
+        Window window = dialog.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        window.setDimAmount(.55f);
+        dialog.show();
+        sizeDialog(dialog);
+        return dialog;
+    }
 
     private void sizeDialog(Dialog dialog) {
         int width = dp(getResources().getConfiguration().screenWidthDp);

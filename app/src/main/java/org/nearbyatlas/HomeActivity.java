@@ -57,12 +57,13 @@ public final class HomeActivity extends Activity {
         else titleBounds.topMargin = gutter;
         brand.addView(title, titleBounds);
 
-        LinearLayout menu = new LinearLayout(this);
-        menu.setOrientation(LinearLayout.VERTICAL);
-        content.addView(menu, new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 2 : 0));
+        GridLayout menu = new GridLayout(this);
+        menu.setColumnCount(wide && shortWindow ? 2 : 1);
+        content.addView(menu, new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 3 : 0));
         section(menu, "MAPS", "Offline areas, compass and saved pins", R.drawable.ic_map_tools, AtlasActivity.class);
         section(menu, "INTERCOM", "Nearby messages and push-to-talk", R.drawable.ic_radio, RadioActivity.class);
         section(menu, "MORSE", "Decode tones or play a message", R.drawable.ic_morse, MorseActivity.class);
+        section(menu, "COMPASS", "Find north or navigate to a saved pin", R.drawable.ic_compass, CompassActivity.class);
         stage.addView(content, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         stage.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             int margin = Math.max(0, (right - left - AtlasLayout.dp(this, wide ? 760 : 440)) / 2);
@@ -77,15 +78,21 @@ public final class HomeActivity extends Activity {
         setContentView(page);
     }
 
-    private void section(LinearLayout content, String name, String detail, int icon, Class<?> target) {
+    private void section(GridLayout content, String name, String detail, int icon, Class<?> target) {
         boolean dark = GlassPanel.dark(this);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         int pad = AtlasLayout.dp(this, 8);
         panel.setPadding(pad, pad, pad, pad);
         panel.setBackground(new FieldCamo(this, true, 8));
-        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1, -2);
-        if (content.getChildCount() != 0) bounds.topMargin = pad;
+        int index = content.getChildCount();
+        int columns = content.getColumnCount();
+        GridLayout.LayoutParams bounds = new GridLayout.LayoutParams(
+                GridLayout.spec(index / columns), GridLayout.spec(index % columns, GridLayout.FILL, 1f));
+        bounds.width = 0;
+        bounds.height = -2;
+        if (index >= columns) bounds.topMargin = pad;
+        if (index % columns != 0) bounds.setMarginStart(pad);
         content.addView(panel, bounds);
         Button button = new Button(this);
         button.setText(name);

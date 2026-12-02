@@ -18,19 +18,19 @@ final class MapPanel extends Dialog {
     final String panelKind;
     org.maplibre.android.geometry.LatLng savedCenter;
     String savedRadius;
-    private final AtlasActivity activity;
+    private final android.app.Activity activity;
     private final int maxWidth;
     private final LinearLayout frame;
 
-    MapPanel(AtlasActivity activity, String title) {
+    MapPanel(android.app.Activity activity, String title) {
         this(activity, title, 460);
     }
 
-    MapPanel(AtlasActivity activity, String title, int maxWidth) {
+    MapPanel(android.app.Activity activity, String title, int maxWidth) {
         this(activity, title, maxWidth, "generic");
     }
 
-    MapPanel(AtlasActivity activity, String title, int maxWidth, String panelKind) {
+    MapPanel(android.app.Activity activity, String title, int maxWidth, String panelKind) {
         super(activity);
         this.maxWidth = maxWidth;
         this.panelKind = panelKind;
@@ -42,7 +42,9 @@ final class MapPanel extends Dialog {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setSaveEnabled(true);
         int pad = AtlasLayout.dp(activity, 16);
-        content.setPadding(pad, pad, pad, pad);
+        int vertical = activity.getResources().getConfiguration().screenHeightDp < 450
+                ? AtlasLayout.dp(activity, 6) : pad;
+        content.setPadding(pad, vertical, pad, vertical);
         frame = new LinearLayout(activity);
         frame.setOrientation(LinearLayout.VERTICAL);
         frame.setBackground(new FieldCamo(activity, true, 8));
@@ -61,6 +63,20 @@ final class MapPanel extends Dialog {
 
     void action(String label, Runnable onClick) {
         addAction(content, label, onClick);
+    }
+
+    void actionPair(String first, Runnable onFirst, String second, Runnable onSecond) {
+        LinearLayout row = new LinearLayout(activity);
+        content.addView(row);
+        addAction(row, first, onFirst);
+        addAction(row, second, onSecond);
+        int gap = AtlasLayout.dp(activity, 6);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            var size = new LinearLayout.LayoutParams(0, -2, 1);
+            size.topMargin = gap;
+            if (i > 0) size.setMarginStart(gap);
+            row.getChildAt(i).setLayoutParams(size);
+        }
     }
 
     void footerAction(String label, Runnable onClick) {
@@ -99,15 +115,15 @@ final class MapPanel extends Dialog {
 
     @Override protected void onStart() {
         super.onStart();
-        activity.trackPanel(this, true);
+        if (activity instanceof AtlasActivity) ((AtlasActivity) activity).trackPanel(this, true);
     }
 
     @Override protected void onStop() {
-        activity.trackPanel(this, false);
+        if (activity instanceof AtlasActivity) ((AtlasActivity) activity).trackPanel(this, false);
         super.onStop();
     }
 
-    static void choose(AtlasActivity activity, String title, String[] choices,
+    static void choose(android.app.Activity activity, String title, String[] choices,
                        java.util.function.IntConsumer onChoice) {
         MapPanel sheet = new MapPanel(activity, title);
         for (int i = 0; i < choices.length; i++) {
