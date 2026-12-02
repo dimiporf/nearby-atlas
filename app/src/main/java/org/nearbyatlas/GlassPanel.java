@@ -6,9 +6,16 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.view.*;
-import android.widget.*;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowMetrics;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 
+/** Shared themed surfaces and compact, scrollable dialogs used throughout the app. */
 final class GlassPanel {
     static boolean dark(Activity activity) {
         return (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -50,6 +57,7 @@ final class GlassPanel {
             available = metrics.getBounds().width() - insets.left - insets.right;
         }
         int margin = AtlasLayout.dp(activity, 16);
+        // Cap dialog width and preserve a safe margin around cutouts and system bars.
         window.setLayout(Math.min(AtlasLayout.dp(activity, 460), Math.max(1, available - 2 * margin)), -2);
         return dialog;
     }

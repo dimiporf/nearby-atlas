@@ -8,7 +8,12 @@ import android.hardware.SensorManager;
 import android.view.Surface;
 import java.util.function.DoubleConsumer;
 
+/** Converts device rotation sensor events into display-correct compass headings. */
 final class MapHeading implements SensorEventListener {
+    // Register the sensor at the nearest Android sampling period to 12.5 updates per second.
+    private static final int SENSOR_DELAY_MICROSECONDS = 80_000;
+    private static final double MIN_HEADING_CHANGE_DEGREES = 2;
+
     private final Activity activity;
     private final SensorManager sensors;
     private final Sensor rotation;
@@ -27,7 +32,7 @@ final class MapHeading implements SensorEventListener {
 
     boolean start() {
         stop();
-        return rotation != null && sensors.registerListener(this, rotation, 80_000);
+        return rotation != null && sensors.registerListener(this, rotation, SENSOR_DELAY_MICROSECONDS);
     }
 
     void stop() {
@@ -48,7 +53,9 @@ final class MapHeading implements SensorEventListener {
         SensorManager.getOrientation(displayMatrix, orientation);
         double heading = (Math.toDegrees(orientation[0]) + 360) % 360;
         if (!Double.isFinite(heading)) return;
-        if (Double.isNaN(last) || Math.abs((heading - last + 540) % 360 - 180) >= 2) {
+        // Compare the shortest angular distance so changes across north are handled correctly.
+        double change = Math.abs((heading - last + 540) % 360 - 180);
+        if (Double.isNaN(last) || change >= MIN_HEADING_CHANGE_DEGREES) {
             last = heading;
             update.accept(heading);
         }

@@ -1,4 +1,5 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Disabled keys retain readable contrast while indicating that a feature is unavailable. -->
     <item android:state_enabled="false" android:color="#635647" />
     <item android:color="#3C2E20" />
 </selector>

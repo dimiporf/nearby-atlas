@@ -4,8 +4,11 @@ import android.app.Activity;
 import android.graphics.Color;
 import android.os.Build;
 import android.view.WindowInsets;
-import android.widget.*;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
+/** Shared sizing, inset, icon, and title helpers for ATLAS screens. */
 final class AtlasLayout {
     static void icon(Activity activity, Button button, int resource) {
         var drawable = activity.getDrawable(resource).mutate();
@@ -22,6 +25,7 @@ final class AtlasLayout {
         activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         int pad = dp(activity, spacing);
         view.setPadding(pad, pad, pad, pad);
+        // Keep content clear of system bars, cutouts, and the on-screen keyboard.
         if (Build.VERSION.SDK_INT >= 30) view.setOnApplyWindowInsetsListener((target, insets) -> {
             var safe = insets.getInsets(WindowInsets.Type.systemBars() |
                     WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());

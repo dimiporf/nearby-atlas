@@ -2,7 +2,9 @@ package org.nearbyatlas;
 
 import java.util.function.Consumer;
 
+/** Detects keyed tones in audio frames and groups them into Morse characters and words. */
 final class MorseDetector {
+    // Audio is analyzed in 10 ms chunks; timing thresholds below are expressed in chunks.
     static final int RATE = 16000;
     static final int FRAME = RATE / 100;
     private static final double START_SCORE = 0.28;
@@ -40,6 +42,7 @@ final class MorseDetector {
         boolean detected = detectsTone(samples);
         frames++;
         if (detected != tone) {
+            // Require two consistent chunks before accepting a boundary to suppress brief noise.
             if (++transition < 2) return;
             if (tone) {
                 int length = frames - transition;
@@ -52,6 +55,7 @@ final class MorseDetector {
             frames = transition;
         }
         transition = 0;
+        // A two-unit quiet interval ends a character; six units marks a word gap.
         if (!tone && frames >= 2 * dotFrames) finishLetter();
         if (!tone && hasLetter && frames >= 6 * dotFrames) space = true;
     }
@@ -83,6 +87,7 @@ final class MorseDetector {
             peak = Math.max(peak, previous * previous + older * older - coefficient * previous * older);
         }
 
+        // Normalize Goertzel power so the tone threshold is less sensitive to input volume.
         double score = peak / (energy * samples.length);
         if (!acousticNoiseFilter) return score > 0.19;
 

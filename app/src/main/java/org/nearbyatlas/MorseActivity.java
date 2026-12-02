@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.widget.*;
 import java.util.List;
 
+/** Provides standalone Morse reception, decoding, and audio playback. */
 public final class MorseActivity extends Activity {
     private static final String PREFERENCES = "morse";
     private static final int MIC_PERMISSION = 17;
@@ -231,11 +232,14 @@ public final class MorseActivity extends Activity {
         startAudio(() -> capture(wpm));
     }
 
-    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(code, permissions, results);
-        if (code == MIC_PERMISSION && results.length > 0) {
-            if (results[0] == PackageManager.PERMISSION_GRANTED && receiving && !isFinishing()) toggleListening();
-            else if (results[0] != PackageManager.PERMISSION_GRANTED) showError("Microphone permission is required");
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == MIC_PERMISSION && grantResults.length > 0) {
+            if (grantResults[0] == PackageManager.PERMISSION_GRANTED && receiving && !isFinishing()) {
+                toggleListening();
+            } else if (grantResults[0] != PackageManager.PERMISSION_GRANTED) {
+                showError("Microphone permission is required");
+            }
         }
     }
 
@@ -264,6 +268,7 @@ public final class MorseActivity extends Activity {
         }
         Thread session = Thread.currentThread();
         try {
+            // Read fixed-size chunks so detector timing stays tied to the configured sample rate.
             short[] frame = new short[MorseDetector.FRAME];
             MorseDetector detector = new MorseDetector(wpm, text -> runOnUiThread(() -> {
                 if (worker != session) return;
@@ -281,6 +286,7 @@ public final class MorseActivity extends Activity {
                 if (filled == frame.length) detector.accept(frame);
             }
         } finally {
+            // Stopping the worker exits the read loop; always release the microphone afterward.
             recorder.release();
         }
     }
@@ -319,6 +325,7 @@ public final class MorseActivity extends Activity {
             track.play();
             int written = 0;
             do {
+                // Encoded '/' markers separate words; intra-character and character gaps use 1/3 units.
                 for (int i = 0; i < symbols.size() && current(); i++) {
                     String symbol = symbols.get(i);
                     if (symbol.equals("/")) continue;
@@ -337,12 +344,14 @@ public final class MorseActivity extends Activity {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } finally {
+            // AudioTrack may still have queued samples when playback is stopped or fails.
             track.release();
         }
     }
 
     private int write(AudioTrack track, short[] samples, int length) {
         int offset = 0;
+        // Bound each blocking write so stop requests are observed promptly.
         while (current() && offset < length) {
             int count = track.write(samples, offset, Math.min(256, length - offset), AudioTrack.WRITE_BLOCKING);
             if (count <= 0) throw new IllegalStateException("Speaker playback failed");
@@ -377,8 +386,13 @@ public final class MorseActivity extends Activity {
         speed.setEnabled(false);
     }
 
-    private boolean current() { return worker == Thread.currentThread(); }
-    private int wordsPerMinute() { return SPEEDS[speed.getSelectedItemPosition()]; }
+    private boolean current() {
+        return worker == Thread.currentThread();
+    }
+
+    private int wordsPerMinute() {
+        return SPEEDS[speed.getSelectedItemPosition()];
+    }
 
     private static int speedIndex(int wordsPerMinute) {
         for (int i = 0; i < SPEEDS.length; i++) if (SPEEDS[i] == wordsPerMinute) return i;
@@ -386,6 +400,7 @@ public final class MorseActivity extends Activity {
     }
 
     private void stopAudio() {
+        // Clearing the session token makes capture/playback loops stop at their next check.
         worker = null;
         listen.setText("Start listening");
         play.setText("Play Morse");
@@ -394,6 +409,7 @@ public final class MorseActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        // Do not keep microphone capture or speaker playback alive while this screen is backgrounded.
         stopAudio();
         super.onStop();
     }
@@ -462,7 +478,8 @@ public final class MorseActivity extends Activity {
 
     private TextView readout(String hint) {
         TextView view = new TextView(this);
-        view.setHint(hint); view.setGravity(Gravity.CENTER);
+        view.setHint(hint);
+        view.setGravity(Gravity.CENTER);
         view.setHintTextColor(0xff523d28);
         view.setTextColor(0xff2e2116);
         view.setTypeface(Typeface.MONOSPACE);
@@ -473,5 +490,7 @@ public final class MorseActivity extends Activity {
         return view;
     }
 
-    private void showError(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+    private void showError(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
 }

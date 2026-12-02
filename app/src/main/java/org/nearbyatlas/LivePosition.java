@@ -16,7 +16,13 @@ import org.maplibre.android.style.sources.GeoJsonSource;
 import static org.maplibre.android.style.layers.PropertyFactory.*;
 import static org.maplibre.android.style.expressions.Expression.*;
 
+/** Tracks a fresh GPS fix and exposes it as a position marker and accuracy area on the map. */
 final class LivePosition implements LocationListener {
+    // Ignore cached fixes after 15 seconds so stale positions cannot drive the UI.
+    private static final long MAX_FIX_AGE_NANOS = 15_000_000_000L;
+    private static final double EARTH_RADIUS_METERS = 6_371_008.8;
+    private static final int ACCURACY_RING_SEGMENTS = 48;
+
     private final Activity screen;
     private final LocationManager gps;
     private final Runnable changed;
@@ -52,7 +58,7 @@ final class LivePosition implements LocationListener {
     }
 
     Location current() {
-        return fix != null && SystemClock.elapsedRealtimeNanos() - fix.getElapsedRealtimeNanos() < 15_000_000_000L
+        return fix != null && SystemClock.elapsedRealtimeNanos() - fix.getElapsedRealtimeNanos() < MAX_FIX_AGE_NANOS
                 ? new Location(fix) : null;
     }
 
@@ -108,10 +114,11 @@ final class LivePosition implements LocationListener {
                 features.put(feature("Point", new JSONArray().put(lon).put(lat), point));
                 if (location.hasAccuracy()) {
                     JSONArray ring = new JSONArray();
-                    double distance = location.getAccuracy() / 6371008.8;
+                    // Convert the accuracy radius to angular distance for the spherical destination formula.
+                    double distance = location.getAccuracy() / EARTH_RADIUS_METERS;
                     double origin = Math.toRadians(lat);
-                    for (int i = 0; i < 48; i++) {
-                        double angle = 2 * Math.PI * i / 48;
+                    for (int i = 0; i < ACCURACY_RING_SEGMENTS; i++) {
+                        double angle = 2 * Math.PI * i / ACCURACY_RING_SEGMENTS;
                         double y = Math.asin(Math.sin(origin) * Math.cos(distance) +
                                 Math.cos(origin) * Math.sin(distance) * Math.cos(angle));
                         double x = lon + Math.toDegrees(Math.atan2(Math.sin(angle) * Math.sin(distance) * Math.cos(origin),

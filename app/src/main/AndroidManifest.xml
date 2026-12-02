@@ -1,17 +1,22 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Audio is used only while listening, transmitting voice, or playing Morse. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Legacy Bluetooth permissions are needed only on Android 11 and older. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+    <!-- Nearby Connections uses local radios; these permissions are requested when joining or hosting. -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <application android:label="ATLAS" android:icon="@drawable/ic_atlas" android:theme="@style/AtlasTheme" android:allowBackup="false">
+        <!-- Handle configuration changes in-session so rotation and keyboard use do not restart Intercom. -->
         <activity android:name=".RadioActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".CompassActivity" android:exported="false"/>
         <activity android:name=".MorseActivity" android:exported="false"/>
         <activity android:name=".AtlasActivity" android:exported="false"/>
+        <!-- The home menu is the only externally launchable screen. -->
         <activity android:name=".HomeActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>

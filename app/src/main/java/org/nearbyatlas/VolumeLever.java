@@ -8,7 +8,7 @@ import android.graphics.Path;
 import android.graphics.Shader;
 import android.view.View;
 
-/** Recessed plate, mounting nut and metal lever for the three PTT positions. */
+/** Draws the recessed three-position volume-key lever used for push-to-talk. */
 final class VolumeLever extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path nut = new Path();
@@ -28,6 +28,7 @@ final class VolumeLever extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (getHeight() == 0) return;
+        // Draw against a fixed 96-unit face so the lever proportions stay consistent at any size.
         float scale = getHeight() / 96f;
         float width = getWidth() / scale;
         float center = width / 2;

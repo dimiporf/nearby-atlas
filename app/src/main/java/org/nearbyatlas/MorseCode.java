@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+/** Converts supported text characters to and from the app's Morse symbol table. */
 final class MorseCode {
+    // Keep SYMBOLS in the same character order as LETTERS for direct index-based lookup.
     private static final String LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,?/'!-()@";
     private static final String[] SYMBOLS = (
             ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. "
@@ -22,6 +24,7 @@ final class MorseCode {
             }
             int index = LETTERS.indexOf(letter);
             if (index < 0) throw new IllegalArgumentException("Unsupported character: " + letter);
+            // A slash is kept as a separate token so playback can insert the longer word gap.
             if (gap) result.add("/");
             result.add(SYMBOLS[index]);
             gap = false;

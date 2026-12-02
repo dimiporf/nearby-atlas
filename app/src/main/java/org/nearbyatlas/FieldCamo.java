@@ -31,6 +31,7 @@ final class FieldCamo extends Drawable {
         Paint bitmapPaint = new Paint();
         int[] shades = dark ? new int[]{0xffa0ab7c, 0xff000000, 0xff899271}
                 : new int[]{0xffba976b, 0xffd0ad82, 0xfffff8e9};
+        // A fixed seed keeps the camouflage texture stable whenever a panel is recreated.
         java.util.Random layout = new java.util.Random(481);
         for (int n = 0; n < 17; n++) {
             bitmapPaint.setColor(shades[n % shades.length]);

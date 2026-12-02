@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.graphics.*;
 import android.view.View;
 
+/** Draws the rotating compass card and, when selected, the bearing to the saved pin. */
 final class CompassDial extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path needle = new Path();
@@ -46,6 +47,7 @@ final class CompassDial extends View {
         paint.setColor(face);
         canvas.drawCircle(0, 0, 97, paint);
         if (Double.isFinite(heading)) {
+            // Rotate the compass rose against the fixed indicator to show phone orientation.
             canvas.save();
             canvas.rotate((float)-heading);
             for (int i = 0; i < 72; i++) {

@@ -17,6 +17,7 @@ import org.maplibre.android.style.layers.CircleLayer;
 import static org.maplibre.android.style.layers.PropertyFactory.*;
 import org.maplibre.android.style.sources.GeoJsonSource;
 
+/** Displays online or downloaded maps and manages local pins, location, and map layers. */
 public final class AtlasActivity extends Activity {
     private MapView mapView;
     private JSONArray pins;
@@ -174,6 +175,7 @@ public final class AtlasActivity extends Activity {
                     .zoom(readCamera("mapZoom", 14))
                     .tilt(readCamera("mapTilt", 0))
                     .bearing(followHeading ? readCamera("mapBearing", 0) : 0).build());
+            // Build a fresh style before installing sources tied to that style instance.
             showMap(cached);
             applyHeadingMode();
             Bundle panelState = state == null ? null : state.getBundle("mapPanelState");
@@ -184,27 +186,27 @@ public final class AtlasActivity extends Activity {
                 mapView.post(this::startDefaultArea);
             }
             map.addOnMapLongClickListener(position -> {
-                    if (pinSource == null) return false;
+                if (pinSource == null) return false;
+                setPlacingPin(false);
+                addPin(position);
+                return true;
+            });
+            map.addOnMapClickListener(position -> {
+                if (placingPin && pinSource != null) {
                     setPlacingPin(false);
                     addPin(position);
                     return true;
-                });
-                map.addOnMapClickListener(position -> {
-                    if (placingPin && pinSource != null) {
-                        setPlacingPin(false);
-                        addPin(position);
-                        return true;
-                    }
-                    var hits = map.queryRenderedFeatures(map.getProjection().toScreenLocation(position),
-                            "pin-names", "pin-dots", MapFilters.DOTS, MapFilters.LABELS);
-                    if (hits.isEmpty()) return false;
-                    var hit = hits.get(0);
-                    String name = hit.getStringProperty("name");
-                    if (name == null) name = hit.getStringProperty("subclass");
-                    if (name == null) name = hit.getStringProperty("class");
-                    showCaption(name == null ? "Saved point" : name);
-                    return true;
-                });
+                }
+                var hits = map.queryRenderedFeatures(map.getProjection().toScreenLocation(position),
+                        "pin-names", "pin-dots", MapFilters.DOTS, MapFilters.LABELS);
+                if (hits.isEmpty()) return false;
+                var hit = hits.get(0);
+                String name = hit.getStringProperty("name");
+                if (name == null) name = hit.getStringProperty("subclass");
+                if (name == null) name = hit.getStringProperty("class");
+                showCaption(name == null ? "Saved point" : name);
+                return true;
+            });
         });
     }
 
@@ -297,6 +299,7 @@ public final class AtlasActivity extends Activity {
         filterButton.setEnabled(false);
         banner.setText(offline ? "Loading offline map…" : "Loading online map…");
         map.setStyle(new Style.Builder().fromUri(MapDownloads.STYLE), style -> {
+            // Style changes discard custom layers and sources, so recreate them after each load.
             filters.install(style, GlassPanel.dark(this));
             pinSource = new GeoJsonSource("pins");
             style.addSource(pinSource);
@@ -338,10 +341,15 @@ public final class AtlasActivity extends Activity {
 
     private void refreshLocation() {
         var fix = position.current();
-        gpsStatus.setText(!position.permitted() ? "GPS · Precise location permission needed"
-                : fix == null ? "GPS · Acquiring position"
-                : fix.hasAccuracy() ? "GPS · ±" + Math.round(fix.getAccuracy()) + " m"
-                : "GPS · accuracy unavailable");
+        if (!position.permitted()) {
+            gpsStatus.setText("GPS · Precise location permission needed");
+        } else if (fix == null) {
+            gpsStatus.setText("GPS · Acquiring position");
+        } else if (fix.hasAccuracy()) {
+            gpsStatus.setText("GPS · ±" + Math.round(fix.getAccuracy()) + " m");
+        } else {
+            gpsStatus.setText("GPS · accuracy unavailable");
+        }
     }
 
     private final Runnable gpsTick = new Runnable() {
@@ -449,6 +457,7 @@ public final class AtlasActivity extends Activity {
         finding.action("Enter location", manual);
         finding.setOnCancelListener(dialog -> manual.run());
         finding.show();
+        // Fall back to manual selection if the one-shot GPS request takes too long.
         mapView.postDelayed(manual, 8_000);
         locations.getCurrentLocation(android.location.LocationManager.GPS_PROVIDER, request, getMainExecutor(), current -> {
             if (request.isCanceled() || !canShowSetup()) return;
@@ -521,6 +530,7 @@ public final class AtlasActivity extends Activity {
         finding.setOnCancelListener(dialog -> request.cancel());
         finding.show();
         locations.getCurrentLocation(android.location.LocationManager.GPS_PROVIDER, request, getMainExecutor(), fix -> {
+            // Cancellation also prevents a late callback from opening UI after the user leaves this request.
             if (request.isCanceled() || isDestroyed()) return;
             finding.dismiss();
             if (fix == null) Toast.makeText(this, "No GPS fix. Try outside or choose the map center.", Toast.LENGTH_LONG).show();
@@ -543,8 +553,13 @@ public final class AtlasActivity extends Activity {
     private void setPlacingPin(boolean placing) {
         placingPin = placing;
         addPinButton.setText(placing ? "Cancel pin" : "Add pin");
-        banner.setText(placing ? "Tap the map to place your pin"
-                : offlineMap ? "Offline · Hold to save a pin" : "Online · Hold to save a pin");
+        if (placing) {
+            banner.setText("Tap the map to place your pin");
+        } else if (offlineMap) {
+            banner.setText("Offline · Hold to save a pin");
+        } else {
+            banner.setText("Online · Hold to save a pin");
+        }
     }
 
     private void addPin(LatLng position) {
@@ -578,23 +593,25 @@ public final class AtlasActivity extends Activity {
         });
         sheet.content.addView(input);
         sheet.actionPair("Save pin", () -> {
-                    String name = input.getText().toString().trim();
-                    if (name.isEmpty()) {
-                        input.setError("Enter a point name");
-                        return;
-                    }
-                    try {
-                        JSONObject geometry = new JSONObject().put("type", "Point")
-                                .put("coordinates", new JSONArray().put(position.getLongitude()).put(position.getLatitude()));
-                        pins.put(new JSONObject().put("type", "Feature").put("geometry", geometry)
-                                .put("properties", new JSONObject().put("name", name)));
-                        getSharedPreferences(AtlasActivity.class.getSimpleName(), MODE_PRIVATE).edit().putString("pins", pins.toString()).apply();
-                        if (pinSource != null) updatePins();
-                        sheet.dismiss();
-                        showCaption("Saved · " + name);
-                    } catch (JSONException error) {
-                        Toast.makeText(this, "Pin could not be saved", Toast.LENGTH_SHORT).show();
-                    }
+            String name = input.getText().toString().trim();
+            if (name.isEmpty()) {
+                input.setError("Enter a point name");
+                return;
+            }
+            try {
+                JSONObject geometry = new JSONObject().put("type", "Point")
+                        .put("coordinates", new JSONArray().put(position.getLongitude()).put(position.getLatitude()));
+                pins.put(new JSONObject().put("type", "Feature").put("geometry", geometry)
+                        .put("properties", new JSONObject().put("name", name)));
+                // Preferences keep pins available when the map style is recreated or the app restarts.
+                getSharedPreferences(AtlasActivity.class.getSimpleName(), MODE_PRIVATE).edit()
+                        .putString("pins", pins.toString()).apply();
+                if (pinSource != null) updatePins();
+                sheet.dismiss();
+                showCaption("Saved · " + name);
+            } catch (JSONException error) {
+                Toast.makeText(this, "Pin could not be saved", Toast.LENGTH_SHORT).show();
+            }
         }, "Cancel", sheet::dismiss);
         sheet.show();
     }
@@ -603,6 +620,7 @@ public final class AtlasActivity extends Activity {
         pinSource.setGeoJson("{\"type\":\"FeatureCollection\",\"features\":" + pins + "}");
     }
 
+    // Keep MapView and location/sensor work aligned with the host activity lifecycle.
     @Override protected void onStart() { super.onStart(); mapView.onStart(); }
     @Override protected void onResume() {
         super.onResume();
@@ -613,6 +631,7 @@ public final class AtlasActivity extends Activity {
         applyHeadingMode();
     }
     @Override protected void onPause() {
+        // Stop recurring UI and sensor work while the map is not visible.
         saveCamera();
         resumed = false;
         mapTouched = false;
@@ -625,6 +644,7 @@ public final class AtlasActivity extends Activity {
     }
     @Override protected void onStop() { mapView.onStop(); super.onStop(); }
     @Override protected void onDestroy() {
+        // Cancel one-shot location work and dismiss panels before destroying their host activity.
         if (locationRequest != null) locationRequest.cancel();
         downloads.stop();
         for (MapPanel panel : new java.util.ArrayList<>(panels)) panel.dismiss();
@@ -633,6 +653,7 @@ public final class AtlasActivity extends Activity {
     }
     @Override public void onLowMemory() { super.onLowMemory(); mapView.onLowMemory(); }
     @Override protected void onSaveInstanceState(Bundle state) {
+        // Keep transient panel input separate from the durable camera and pin preferences.
         saveCamera();
         super.onSaveInstanceState(state);
         mapView.onSaveInstanceState(state);

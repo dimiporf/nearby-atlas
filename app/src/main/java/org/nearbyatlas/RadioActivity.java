@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 
+/** Hosts or joins a nearby text and push-to-talk session with optional Morse audio. */
 public final class RadioActivity extends Activity {
     private static final int[] MORSE_SPEEDS = {10, 12, 15, 20, 25};
     private static final String SERVICE = "org.nearbyatlas.radio.v1";
@@ -417,12 +418,40 @@ public final class RadioActivity extends Activity {
         size.topMargin = dp(margin);
         parent.addView(child, size);
     }
-    private boolean dark(){return GlassPanel.dark(this);}
-    private int ink(){return dark()?0xffd7dfcd:0xff4a3929;}
-    private int dp(int n){return AtlasLayout.dp(this,n);}
-    private LinearLayout row(){LinearLayout x=new LinearLayout(this);x.setOrientation(LinearLayout.HORIZONTAL);x.setGravity(Gravity.CENTER_VERTICAL);return x;}
-    private TextView title(String s){TextView t=AtlasLayout.title(this,s);t.setTextSize(19);t.setLetterSpacing(.08f);return t;}
-    private Button action(String s){Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setTextSize(13);b.setLetterSpacing(.05f);return b;}
+    private boolean dark() {
+        return GlassPanel.dark(this);
+    }
+
+    private int ink() {
+        return dark() ? 0xffd7dfcd : 0xff4a3929;
+    }
+
+    private int dp(int n) {
+        return AtlasLayout.dp(this, n);
+    }
+
+    private LinearLayout row() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+
+    private TextView title(String text) {
+        TextView title = AtlasLayout.title(this, text);
+        title.setTextSize(19);
+        title.setLetterSpacing(.08f);
+        return title;
+    }
+
+    private Button action(String text) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setText(text);
+        button.setTextSize(13);
+        button.setLetterSpacing(.05f);
+        return button;
+    }
     private TextView pttChoice(String label, int code) {
         TextView button = new TextView(this);
         button.setText(label);
@@ -492,12 +521,22 @@ public final class RadioActivity extends Activity {
             return;
         }
         hosting=asHost;active=true;alias="ATLAS-"+UUID.randomUUID().toString().substring(0,4).toUpperCase(Locale.ROOT);
+        // Async start/discovery callbacks belong to this session only; endSession invalidates them.
         int generation = ++sessionGeneration;
         if (hosting) client.startAdvertising(alias,SERVICE,connections,new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
                 .addOnFailureListener(e -> radioStartFailed(generation, "Could not start hosting"));
         else client.startDiscovery(SERVICE,new EndpointDiscoveryCallback(){
-            @Override public void onEndpointFound(String id,DiscoveredEndpointInfo info){if (!active || generation != sessionGeneration) return; peers.put(id,info.getEndpointName());render();}
-            @Override public void onEndpointLost(String id){if (!active || generation != sessionGeneration) return; if(!connected.contains(id)&&!pending.contains(id))peers.remove(id);render();}
+            @Override public void onEndpointFound(String id, DiscoveredEndpointInfo info) {
+                if (!active || generation != sessionGeneration) return;
+                peers.put(id, info.getEndpointName());
+                render();
+            }
+
+            @Override public void onEndpointLost(String id) {
+                if (!active || generation != sessionGeneration) return;
+                if (!connected.contains(id) && !pending.contains(id)) peers.remove(id);
+                render();
+            }
         },new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build())
                 .addOnFailureListener(e -> radioStartFailed(generation, "Could not find radios"));
         radioEvent((hosting?"HOST":"SCANNER")+" ACTIVE Â· "+alias+" Â· DIRECT NEARBY RADIO");render();
@@ -514,6 +553,7 @@ public final class RadioActivity extends Activity {
     }
 
     private void radioStartFailed(int generation, String reason) {
+        // Ignore failures reported late by a session that has already ended or restarted.
         if (!active || generation != sessionGeneration) return;
         endSession();
         Toast.makeText(this, reason + ". Try again.", Toast.LENGTH_SHORT).show();
@@ -644,6 +684,7 @@ public final class RadioActivity extends Activity {
         return android.os.Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)==PackageManager.PERMISSION_GRANTED;
     }
     private void requestPermissions(int request){
+        // Request only missing permissions; nearby permissions restart the selected radio action on grant.
         ArrayList<String> needed=new ArrayList<>();
         if(request==REQ_MIC)needed.add(Manifest.permission.RECORD_AUDIO);
         else if(android.os.Build.VERSION.SDK_INT<31)needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
@@ -652,11 +693,26 @@ public final class RadioActivity extends Activity {
         if(needed.isEmpty()){if(request==REQ_NEARBY)begin(hosting);return;}
         requestPermissions(needed.toArray(new String[0]),request);
     }
-    @Override public void onRequestPermissionsResult(int code,String[] p,int[] grants){super.onRequestPermissionsResult(code,p,grants);boolean ok=grants.length>0;for(int g:grants)ok&=g==PackageManager.PERMISSION_GRANTED;if(!ok){radioEvent("ACCESS NOT GRANTED Â· TEXT RADIO CAN STILL BE USED WHEN AVAILABLE");render();return;}if(code==REQ_NEARBY)begin(hosting);else if(code==REQ_MIC){radioEvent("MIC READY Â· HOLD TO TRANSMIT");render();}}
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        boolean granted = grants.length > 0;
+        for (int result : grants) granted &= result == PackageManager.PERMISSION_GRANTED;
+        if (!granted) {
+            radioEvent("ACCESS NOT GRANTED Â· TEXT RADIO CAN STILL BE USED WHEN AVAILABLE");
+            render();
+            return;
+        }
+        if (code == REQ_NEARBY) begin(hosting);
+        else if (code == REQ_MIC) {
+            radioEvent("MIC READY Â· HOLD TO TRANSMIT");
+            render();
+        }
+    }
 
     private boolean pttTouch(View v,MotionEvent e){
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:if(locked){unlockChannel();return true;}downY=e.getRawY();gestureLocked=false;startTransmit();return true;
+            // A downward drag beyond the threshold turns momentary PTT into a latched open channel.
             case MotionEvent.ACTION_MOVE:if(talking&&!locked&&!gestureLocked&&e.getRawY()-downY>dp(64)){gestureLocked=true;locked=true;hint.setText("CHANNEL LOCKED OPEN  Â·  TAP TO CLOSE");render();}return true;
             case MotionEvent.ACTION_UP:
                 if (!locked && !transmittingMorse) stopTransmit();
@@ -680,7 +736,11 @@ public final class RadioActivity extends Activity {
                 radioEvent("VOICE LINK ERROR Â· "+e.getMessage());
             });
             captureThread=new Thread(()->capture(output),"atlas-mic");captureThread.start();render();
-        }catch(IOException e){radioEvent("MIC STREAM COULD NOT START");}
+        } catch (IOException error) {
+            // Stream construction can fail after `talking` is set; restore the PTT state.
+            stopTransmit();
+            radioEvent("MIC STREAM COULD NOT START");
+        }
     }
     private void stopTransmit() {
         locked = false;
@@ -690,12 +750,20 @@ public final class RadioActivity extends Activity {
         micRecording = false;
         PipedOutputStream stream = outgoing;
         outgoing = null;
+        // Closing the pipe ends Nearby's stream payload and unblocks the capture thread's write.
         if (stream != null) {
             try { stream.close(); } catch (IOException ignored) {}
         }
         render();
     }
-    private void unlockChannel(){locked=false;gestureLocked=false;stopTransmit();hint.setText("HOLD TO TALK  Â·  DRAG DOWN TO LOCK OPEN CHANNEL");radioEvent("CHANNEL LOCK RELEASED");render();}
+    private void unlockChannel() {
+        locked = false;
+        gestureLocked = false;
+        stopTransmit();
+        hint.setText("HOLD TO TALK  Â·  DRAG DOWN TO LOCK OPEN CHANNEL");
+        radioEvent("CHANNEL LOCK RELEASED");
+        render();
+    }
 
     private void capture(PipedOutputStream out){AudioRecord mic=null;try(PipedOutputStream stream=out){int minimum=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw new SecurityException("Microphone permission is unavailable");
@@ -745,6 +813,7 @@ public final class RadioActivity extends Activity {
     };
     private PipedOutputStream relayAudio(String sender) {
         if (!hosting || connected.size() < 2) return null;
+        // The host forwards each guest's audio to the other linked guests through a separate pipe.
         List<String> listeners = new ArrayList<>(connected);
         listeners.remove(sender);
         try {
@@ -822,6 +891,7 @@ public final class RadioActivity extends Activity {
             }
         } catch (IOException | RuntimeException ignored) {
         } finally {
+            // Release the playback/relay resources even when the payload is canceled or malformed.
             closeRelay(relay);
             if (track != null) {
                 try {
@@ -1169,8 +1239,21 @@ public final class RadioActivity extends Activity {
                     Toast.makeText(this, "Message could not be sent", Toast.LENGTH_SHORT).show();
                 });
     }
-    @Override public boolean onKeyDown(int key,KeyEvent e){if(!transmittingMorse&&key==volumeKey&&volumeKey!=0){if(e.getRepeatCount()==0)startTransmit();return true;}return super.onKeyDown(key,e);}
-    @Override public boolean onKeyUp(int key,KeyEvent e){if(!transmittingMorse&&key==volumeKey&&volumeKey!=0){if(!locked)stopTransmit();return true;}return super.onKeyUp(key,e);}
+    @Override public boolean onKeyDown(int key, KeyEvent event) {
+        if (!transmittingMorse && key == volumeKey && volumeKey != 0) {
+            if (event.getRepeatCount() == 0) startTransmit();
+            return true;
+        }
+        return super.onKeyDown(key, event);
+    }
+
+    @Override public boolean onKeyUp(int key, KeyEvent event) {
+        if (!transmittingMorse && key == volumeKey && volumeKey != 0) {
+            if (!locked) stopTransmit();
+            return true;
+        }
+        return super.onKeyUp(key, event);
+    }
 
     private void render() {
         if (status == null) return;
@@ -1398,7 +1481,14 @@ public final class RadioActivity extends Activity {
         radioLed.setCompoundDrawablesRelative(lamp, null, null, null);
         radioLed.setContentDescription(active ? "Radio on" : "Radio off");
     }
-    private TextView label(String text){TextView t=new TextView(this);t.setText(text);t.setTextColor(ink());t.setTextSize(14);t.setPadding(dp(8),dp(10),dp(8),dp(10));return t;}
+    private TextView label(String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(ink());
+        label.setTextSize(14);
+        label.setPadding(dp(8), dp(10), dp(8), dp(10));
+        return label;
+    }
     private void radioEvent(String text) {
         android.util.Log.d("AtlasRadio", text);
     }
@@ -1418,7 +1508,11 @@ public final class RadioActivity extends Activity {
         }
         if (follow && messagePanel.getVisibility() == View.VISIBLE) scrollHistoryToEnd();
     }
-    private LinearLayout dialogPanel(String heading){LinearLayout p=GlassPanel.panel(this);p.addView(title(heading));return p;}
+    private LinearLayout dialogPanel(String heading) {
+        LinearLayout panel = GlassPanel.panel(this);
+        panel.addView(title(heading));
+        return panel;
+    }
     private Dialog showDialog(View content) {
         Dialog dialog = new Dialog(this);
         if (!(content instanceof ScrollView)) {
@@ -1447,11 +1541,13 @@ public final class RadioActivity extends Activity {
         long id = stream.payload.getId();
         if (!incomingAudio.remove(id, stream)) return;
         decodedStreams.remove(id);
+        // Remove first so the playback loop observes cancellation before closing its payload.
         client.cancelPayload(id);
         stream.payload.close();
     }
 
     private void endSession() {
+        // Stop local streams before clearing peers so callbacks cannot revive the old session UI.
         active = false;
         locked = false;
         stopTransmit();

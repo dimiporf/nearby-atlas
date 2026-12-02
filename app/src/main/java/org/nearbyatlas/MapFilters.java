@@ -13,6 +13,7 @@ import static org.maplibre.android.style.layers.Property.NONE;
 import static org.maplibre.android.style.layers.Property.VISIBLE;
 import static org.maplibre.android.style.layers.Property.TEXT_ANCHOR_TOP;
 
+/** Installs and applies saved visibility filters for map features and position layers. */
 final class MapFilters {
     static final String DOTS = "atlas-poi-dots";
     static final String LABELS = "atlas-poi-labels";
@@ -49,7 +50,9 @@ final class MapFilters {
             | SERVICES | PROTECTION | PERSONAL | POSITION | PLACE_LABELS;
     private final SharedPreferences prefs;
 
-    MapFilters(SharedPreferences prefs) { this.prefs = prefs; }
+    MapFilters(SharedPreferences prefs) {
+        this.prefs = prefs;
+    }
 
     void install(Style style, boolean dark) {
         for (var layer : style.getLayers()) {
@@ -123,6 +126,7 @@ final class MapFilters {
     }
 
     private int mask() {
+        // Migrate the older POI-only setting when the combined map-layer setting is absent.
         int filters = prefs.getInt("mapLayerFilters", INITIAL | prefs.getInt("poiFilters", 0));
         return filters == 0 ? BASE_MAP : filters;
     }
@@ -134,27 +138,46 @@ final class MapFilters {
 
     void apply(Style style) {
         java.util.List<String> visible = new java.util.ArrayList<>();
-        int mask = mask();
-        if ((mask & MEDICAL) != 0) java.util.Collections.addAll(visible, HEALTH);
-        if ((mask & PHARMACY) != 0) java.util.Collections.addAll(visible, PHARMACIES);
-        if ((mask & POTABLE) != 0) java.util.Collections.addAll(visible, WATER);
-        if ((mask & SERVICES) != 0) java.util.Collections.addAll(visible, RESPONSE);
-        if ((mask & PROTECTION) != 0) java.util.Collections.addAll(visible, CIVIL);
+        int selectedFilters = mask();
+        if ((selectedFilters & MEDICAL) != 0) {
+            java.util.Collections.addAll(visible, HEALTH);
+        }
+        if ((selectedFilters & PHARMACY) != 0) {
+            java.util.Collections.addAll(visible, PHARMACIES);
+        }
+        if ((selectedFilters & POTABLE) != 0) {
+            java.util.Collections.addAll(visible, WATER);
+        }
+        if ((selectedFilters & SERVICES) != 0) {
+            java.util.Collections.addAll(visible, RESPONSE);
+        }
+        if ((selectedFilters & PROTECTION) != 0) {
+            java.util.Collections.addAll(visible, CIVIL);
+        }
         for (var layer : style.getLayers()) {
             String id = layer.getId();
-            int flag = streetLabel(id) ? STREET_LABELS : road(id) ? ROADS
+            int filter = streetLabel(id) ? STREET_LABELS : road(id) ? ROADS
                     : id.startsWith("water") ? BODIES_OF_WATER
                     : id.equals("pin-dots") ? PERSONAL
                     : id.startsWith("atlas-current-") || id.startsWith("atlas-accuracy") ? POSITION : 0;
-            if (flag != 0) layer.setProperties(visibility((mask & flag) != 0 ? VISIBLE : NONE));
+            if (filter != 0) {
+                layer.setProperties(visibility((selectedFilters & filter) != 0 ? VISIBLE : NONE));
+            }
         }
         for (int i = 0; i < EXTRA.length; i++) {
-            if ((mask & (1 << i)) != 0) visible.addAll(java.util.Arrays.asList(EXTRA[i]));
+            if ((selectedFilters & (1 << i)) != 0) {
+                visible.addAll(java.util.Arrays.asList(EXTRA[i]));
+            }
         }
         CircleLayer dots = style.getLayerAs(DOTS);
         SymbolLayer labels = style.getLayerAs(LABELS);
-        if (dots != null) dots.setProperties(visibility(visible.isEmpty() ? NONE : VISIBLE));
-        if (labels != null) labels.setProperties(visibility(visible.isEmpty() || (mask & PLACE_LABELS) == 0 ? NONE : VISIBLE));
+        if (dots != null) {
+            dots.setProperties(visibility(visible.isEmpty() ? NONE : VISIBLE));
+        }
+        if (labels != null) {
+            labels.setProperties(visibility(visible.isEmpty() || (selectedFilters & PLACE_LABELS) == 0
+                    ? NONE : VISIBLE));
+        }
         if (!visible.isEmpty()) {
             Expression filter = matches(visible.toArray(new String[0]));
             if (dots != null) dots.setFilter(filter);

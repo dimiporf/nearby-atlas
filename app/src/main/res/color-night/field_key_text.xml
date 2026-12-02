@@ -1,4 +1,5 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Keep disabled controls legible against the dark field-key surface. -->
     <item android:state_enabled="false" android:color="#AEB1A5" />
     <item android:color="#F1E9CA" />
 </selector>

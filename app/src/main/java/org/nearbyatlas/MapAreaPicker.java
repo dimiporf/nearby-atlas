@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import org.maplibre.android.geometry.LatLng;
 
+/** Lets the user choose a map center by city search, device location, or coordinates. */
 final class MapAreaPicker {
     private final AtlasActivity activity;
     private final MapPanel sheet;
@@ -150,6 +151,7 @@ final class MapAreaPicker {
         coordinates.setVisibility(useCity ? View.GONE : View.VISIBLE);
         styleTab(cityTab, useCity);
         styleTab(coordinatesTab, !useCity);
+        // Invalidate any geocoder callback that belongs to the previous tab.
         searchGeneration++;
         showMessage("");
     }
@@ -177,7 +179,8 @@ final class MapAreaPicker {
         var keyboard = activity.getSystemService(android.view.inputmethod.InputMethodManager.class);
         keyboard.hideSoftInputFromWindow(cityName.getWindowToken(), 0);
         cityName.clearFocus();
-        int generation = ++searchGeneration;
+        // Only the newest search may update this sheet when its background lookup completes.
+        int requestGeneration = ++searchGeneration;
         results.removeAllViews();
         showMessage("Searching…");
         new Thread(() -> {
@@ -185,50 +188,59 @@ final class MapAreaPicker {
             try {
                 matches = new Geocoder(activity.getApplicationContext()).getFromLocationName(query, 5);
             } catch (IOException | RuntimeException error) {
-                activity.runOnUiThread(() -> showSearchError(generation));
+                activity.runOnUiThread(() -> showSearchError(requestGeneration));
                 return;
             }
             List<Address> places = matches == null ? List.of() : new ArrayList<>(matches);
-            activity.runOnUiThread(() -> showPlaces(generation, query, places));
+            activity.runOnUiThread(() -> showPlaces(requestGeneration, query, places));
         }, "atlas-city-search").start();
     }
 
-    private void showSearchError(int generation) {
-        if (sheet.isShowing() && generation == searchGeneration) {
+    private void showSearchError(int requestGeneration) {
+        if (sheet.isShowing() && requestGeneration == searchGeneration) {
             showMessage("City search failed. Check internet or use Coordinates.");
         }
     }
 
-    private void showPlaces(int generation, String query, List<Address> places) {
-        if (!sheet.isShowing() || generation != searchGeneration) return;
+    private void showPlaces(int requestGeneration, String query, List<Address> places) {
+        // The sheet may have closed or switched tabs while the geocoder ran off the UI thread.
+        if (!sheet.isShowing() || requestGeneration != searchGeneration) return;
         for (Address place : places) {
             if (!place.hasLatitude() || !place.hasLongitude()) continue;
-            String name = place.getLocality() != null ? place.getLocality() : place.getFeatureName();
-            if (name == null) name = query;
-            String region = place.getAdminArea();
-            if (region != null && !region.equals(name)) name += ", " + region;
-            if (place.getCountryName() != null) name += ", " + place.getCountryName();
+            String name = placeName(place, query);
             addRow(results, button(name, () -> use(new LatLng(place.getLatitude(), place.getLongitude()))), 6);
         }
         showMessage(results.getChildCount() == 0 ? "No cities found. Try adding the country." : "");
     }
 
+    private String placeName(Address place, String fallback) {
+        String name = place.getLocality() != null ? place.getLocality() : place.getFeatureName();
+        if (name == null) name = fallback;
+        String region = place.getAdminArea();
+        if (region != null && !region.equals(name)) name += ", " + region;
+        if (place.getCountryName() != null) name += ", " + place.getCountryName();
+        return name;
+    }
+
     private void useCoordinates() {
+        // Validate latitude first so the first invalid field receives focus and its own prompt.
         Double lat = coordinate(latitude, 85);
         if (lat == null) return;
         Double lon = coordinate(longitude, 180);
         if (lon != null) use(new LatLng(lat, lon));
     }
 
-    private Double coordinate(EditText field, int limit) {
+    private Double coordinate(EditText field, int exclusiveLimit) {
         try {
+            // Accept decimal commas as well as decimal points in manually entered coordinates.
             double value = Double.parseDouble(field.getText().toString().trim().replace(',', '.'));
-            if (Double.isFinite(value) && Math.abs(value) < limit) return value;
+            if (Double.isFinite(value) && Math.abs(value) < exclusiveLimit) return value;
         } catch (NumberFormatException ignored) {
             // Empty and malformed values use the same field-specific prompt.
         }
         field.requestFocus();
-        field.setError(field.getHint() + " must be greater than -" + limit + " and less than " + limit + ".");
+        field.setError(field.getHint() + " must be greater than -" + exclusiveLimit
+                + " and less than " + exclusiveLimit + ".");
         return null;
     }
 

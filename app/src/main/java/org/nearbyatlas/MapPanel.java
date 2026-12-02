@@ -115,6 +115,7 @@ final class MapPanel extends Dialog {
 
     @Override protected void onStart() {
         super.onStart();
+        // AtlasActivity saves and restores these dialogs across a configuration change.
         if (activity instanceof AtlasActivity) ((AtlasActivity) activity).trackPanel(this, true);
     }
 

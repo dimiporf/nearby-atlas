@@ -9,6 +9,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
+/** Draws the reusable topographic field texture behind ATLAS screens and panels. */
 final class AtlasBackdrop extends Drawable {
     private final boolean dark;
     private final float density;
@@ -32,6 +33,7 @@ final class AtlasBackdrop extends Drawable {
         canvas.drawRect(0, 0, width, height, paint);
         paint.setShader(null);
         paint.setStrokeWidth(density);
+        // A low contrast grid and repeated contour lines suggest a map without competing with controls.
         paint.setColor(dark ? 0x227d9470 : 0x214b6a4b);
         float grid = 30 * density;
         for (float x = width % grid / 2; x < width; x += grid) canvas.drawLine(x, 0, x, height, paint);

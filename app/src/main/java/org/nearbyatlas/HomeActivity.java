@@ -10,12 +10,14 @@ import android.view.TouchDelegate;
 import android.view.View;
 import android.widget.*;
 
+/** Presents the four main ATLAS tools in a layout that adapts to the available screen space. */
 public final class HomeActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         Configuration configuration = getResources().getConfiguration();
+        // Use the short-window layout for landscape and compact-height devices, not only orientation.
         boolean wide = configuration.screenWidthDp >= 600;
         boolean shortWindow = configuration.screenHeightDp < 500;
         AtlasLayout.inset(this, page, shortWindow ? 12 : 20);
@@ -58,6 +60,7 @@ public final class HomeActivity extends Activity {
         brand.addView(title, titleBounds);
 
         GridLayout menu = new GridLayout(this);
+        // A two-column menu keeps all four primary tools visible in wide, short windows.
         menu.setColumnCount(wide && shortWindow ? 2 : 1);
         content.addView(menu, new LinearLayout.LayoutParams(wide ? 0 : -1, -2, wide ? 3 : 0));
         section(menu, "MAPS", "Offline areas, compass and saved pins", R.drawable.ic_map_tools, AtlasActivity.class);
@@ -78,6 +81,7 @@ public final class HomeActivity extends Activity {
         setContentView(page);
     }
 
+    /** Adds one large, accessible field-key card to the home grid. */
     private void section(GridLayout content, String name, String detail, int icon, Class<?> target) {
         boolean dark = GlassPanel.dark(this);
         LinearLayout panel = new LinearLayout(this);
@@ -124,6 +128,7 @@ public final class HomeActivity extends Activity {
         description.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         description.setPadding(pad, AtlasLayout.dp(this, 6), pad, 0);
         panel.addView(description);
+        // Let the whole card activate its button while keeping the detail text non-clickable.
         panel.addOnLayoutChangeListener((card, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
                 card.setTouchDelegate(new TouchDelegate(new Rect(0, 0, right - left, bottom - top), button)));
     }
