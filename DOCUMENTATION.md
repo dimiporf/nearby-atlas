@@ -1,5 +1,18 @@
 # ATLAS Developer Documentation
 
+## Start here
+
+| What you want to understand | Where to start |
+| --- | --- |
+| How a user reaches a screen | [Home and navigation](#home-and-navigation) |
+| How areas, pins, and filters work | [Maps](#maps) |
+| How the phone points toward a pin | [Position, heading, and Compass](#position-heading-and-compass) |
+| How two phones exchange text, voice, or Morse audio | [Intercom](#intercom) |
+| How one phone listens for or plays Morse | [Standalone Morse](#standalone-morse) |
+| Where settings and temporary data go | [Storage, permissions, and maintenance](#storage-permissions-and-maintenance) |
+
+An **Activity** owns an Android screen and receives lifecycle callbacks when it enters or leaves the foreground. An **Intent** asks Android to open another screen. A **callback** runs when an event arrives or an operation finishes. A **worker thread** does work that can block, such as reading audio, while the main thread keeps drawing and responding to taps. **SharedPreferences** stores small settings across launches. A **Bundle** holds selected UI state that Android can pass back when it recreates a screen.
+
 ## Architecture and build
 
 ATLAS is a single Android application module. Java classes live in `app/src/main/java/org/nearbyatlas/`. Activities build their views in Java, and Android resources provide themes, backgrounds, colors, and icons. `HomeActivity` is the exported launcher. It opens Maps, Intercom, Morse, and Compass through explicit intents.
@@ -16,6 +29,19 @@ The project uses Java 17, Android Gradle Plugin 8.9.2, compile and target SDK 35
 
 Build on Windows with `gradlew.bat assembleDebug`. With cached dependencies, use `gradlew.bat clean assembleDebug --offline`. The output is `app/build/outputs/apk/debug/app-debug.apk`. See [README.md](README.md) for installation and lint commands.
 
+## Home and navigation
+
+[HomeActivity.java](app/src/main/java/org/nearbyatlas/HomeActivity.java) builds the menu in `onCreate()`. Each card uses the same builder with a title, description, icon, and destination class. The click handler creates an explicit intent, and Android adds the destination to the activity stack. Back returns to the previous screen through Android's default navigation.
+
+| Card | Opens | Why it has its own screen |
+| --- | --- | --- |
+| Maps | `AtlasActivity` | Map rendering, download dialogs, and pin creation share a live map and the same camera. |
+| Intercom | `RadioActivity` | Peer discovery, chat, and audio share a live connection session. |
+| Morse | `MorseActivity` | Local tone playback and microphone decoding work independently of nearby peers. |
+| Compass | `CompassActivity` | A sensor readout and saved pin guidance can work without opening the map renderer. |
+
+The menu uses two columns when the window is both wide and short. A scroll container provides room when controls need more height. A touch delegate expands each button's hit area to its card, and its accessibility label includes the description. Decorative graphics do not duplicate that label.
+
 ## Maps
 
 ### AtlasActivity
@@ -31,6 +57,58 @@ On first setup, the activity tries a fresh fix, then a last known GPS fix no old
 A long press or a tap in Add pin mode opens a naming dialog. The activity rejects blank names and saves each pin as a GeoJSON Point feature with coordinates in longitude, latitude order and a `properties.name` field. It wraps the stored array into a FeatureCollection for rendering. Tapping a rendered POI or pin can show a temporary caption.
 
 The activity forwards Android lifecycle callbacks to MapView. On pause it saves the camera and stops recurring GPS and sensor work. On destruction it cancels location work, stops downloads, and dismisses tracked panels. Saved instance state can reopen a pin draft, area picker, or saved-region detail after recreation.
+
+### Map tools menu
+
+Open **Map tools** once the map instance is ready. The action list routes the selected button to a specific workflow in `AtlasActivity.openMenu()`.
+
+| Menu item | What happens | Why this path exists |
+| --- | --- | --- |
+| Download around my location | `locate()` checks fine location, then asks the GPS provider for a one-time fix on API 30 or later. Cancel stops the pending request. A valid fix opens the radius chooser. | A saved region needs a fixed center. A cancellable one-time request avoids using a stale camera or waiting for the continuous marker service to supply a fix. |
+| Download around map center | Passes the current camera target to `chooseRadius()`. | The user can pan to a destination and save it from elsewhere, even with location denied. |
+| Saved offline maps | Lists existing regions, excluding the active download. Rows show the radius and center coordinates. Selecting a row loads its region status. | The radius and center help distinguish multiple areas. Checking status separately keeps opening an incomplete area out of the action list. |
+| Online map | Calls `showMap(false)` and clears the offline connectivity override. | The map can fetch resources outside an already downloaded area. |
+| Set area by city or coordinates | Opens the area picker. A successful selection opens the radius chooser. | This provides a way to select an exact or distant location without GPS or panning. |
+
+#### City tab
+
+Type a city and choose **Find city**. The search runs on a worker thread because the device's geocoder may perform network work. The UI displays **Searching…** and replaces any prior result rows. A result becomes a button only when it has latitude and longitude. `placeName()` uses the locality, then feature name or typed query as a fallback, and appends the region and country when available. That gives the user context when several results share a city name. No results produce a suggestion to add the country. A failed search offers coordinate entry. An older response can still arrive, so the callback must verify both the search generation and whether the dialog is still open.
+
+#### Coordinates tab
+
+Enter a latitude and longitude, then choose **Use coordinates**. The dialog validates latitude first, focuses the first invalid field, and accepts decimal commas as well as decimal points. Entering a valid center does not guarantee that the region fits. The download checks the entire rectangle after it adds the chosen radius. **Not now** skips initial setup, while **Cancel** closes the picker in the ordinary map-tools flow.
+
+#### Walking area and download progress
+
+The **Walking area** dialog offers 1, 2, and 3 km. The download definition uses a rectangle around the selected center. MapLibre then determines which tiles and supporting resources intersect that rectangle at the configured zoom levels. The activity checks that the current network advertises internet capability before starting and clears the offline connectivity override so the downloader can make requests. The progress dialog displays saved resource count and size. **Cancel** stops the region and dismisses the dialog. The observer also handles resource errors and the SDK tile limit. Calling the completion callback only after MapLibre marks the region complete keeps the map from switching to an unfinished download.
+
+#### Saved area detail
+
+- **Open offline** is available for complete regions. It centers the camera on the saved area, sets zoom 14, and switches to cached resources.
+- **Change radius** asks for another radius. Choosing the current radius of a complete region opens it directly. Any actual replacement downloads first and deletes the original only after success, so a failed replacement still leaves the earlier saved region.
+- **Delete area** opens a confirmation dialog. If deletion succeeds while the map is offline and the camera target was inside that region, Maps switches back to the online style flow.
+- **Back** reopens the list. The dialog also handles cancellation without reopening a sheet during an activity configuration change.
+
+### Map screen controls and readouts
+
+- **Compass button.** Tap to switch between heading follow and north up. In follow mode, sensor updates can rotate the map camera and update the compass icon. The latest heading is held during a touch and applied after the gesture if follow is still active. This keeps the automatic camera movement from competing with the gesture.
+- **Center on my position.** This uses the ongoing live location feed. With a fresh fix it moves the camera to the fix. With permission missing it asks for precise location. With permission present and no fresh fix it shows a waiting message. The separate map-tools GPS command starts a one-shot request because its job is choosing a download center.
+- **GPS readout.** The text distinguishes missing precise permission, acquiring position, reported accuracy in meters, and a fix without accuracy. The periodic refresh clears expired position geometry even when no new GPS callback arrives.
+- **Add pin.** Tap to enter placement mode. The banner tells the user to tap the map, and **Cancel pin** exits without placement. Long press is a shortcut. Selecting a point opens a form with coordinates, a prefilled name, and **Save pin** and **Cancel** actions. Saving trims the name and updates the GeoJSON overlay. An unfinished draft can survive recreation separately from saved pins.
+- **Map feature tap.** Outside placement mode the code queries rendered layers at the tap location. The caption uses the feature name first, then subclass or class as a fallback. Using rendered features keeps hit testing aligned with what the user sees.
+
+### Filters panel
+
+The **Map details** panel groups controls for optional POIs, transport and roads, water, safety-related services, and personal overlays. Each checkbox position corresponds to a bit in the saved integer, so adding or moving a row requires checking compatibility with existing saved values.
+
+| Action | Effect |
+| --- | --- |
+| Apply | Packs the checkbox selections into a bitmask, saves it, and reapplies layer visibility and POI expressions. |
+| Hide optional details | Keeps roads, water, personal pin dots, and current position overlays. |
+| Restore defaults | Restores roads and water plus hospitals and clinics, pharmacies, drinking water, emergency services, civil protection sites, pins, position, and place names. |
+| Cancel | Closes the dialog without saving the draft checkbox selections. |
+
+POI layers have minimum zooms, so a checked category can be absent while zoomed out. The style must also supply the expected source and matching feature classes. The personal-pins setting currently targets the `pin-dots` style layer. Check the center and label layers separately when changing pin visibility behavior.
 
 ### Map helpers
 
@@ -53,37 +131,126 @@ The activity forwards Android lifecycle callbacks to MapView. On pause it saves 
 
 [CompassDial.java](app/src/main/java/org/nearbyatlas/CompassDial.java) draws a scaled compass rose with 72 ticks, cardinal labels, a fixed indicator, and a needle. The rose rotates opposite the heading, while the needle rotates by destination bearing minus heading. The activity supplies a text readout for accessibility.
 
+### Compass controls and status
+
+| Control or status | Code path | Why it behaves this way |
+| --- | --- | --- |
+| **Compass** | `chooseMode(false)` saves the mode, stops GPS, and refreshes the magnetic heading readout. | The rotation sensor can point to magnetic north without a location fix. |
+| **Guide to pin** | `chooseMode(true)` starts GPS when the parsed destination list has entries. | Distance and bearing require both the phone's location and a target. |
+| **Destination** | Opens the shared `MapPanel.choose()` dialog. Its callback saves the index and redraws immediately. | A list makes saved destinations selectable and keeps the selected name visible. The stored index is clamped after loading, so reordering or removing entries can change which pin it refers to. |
+| **Open Maps** | Launches `AtlasActivity` when no saved destination is available. | Maps owns pin creation. Compass reloads the same preferences on resume so a newly saved pin can appear immediately. |
+| **Allow location** / **Location settings** | Requests location permission or opens Android location settings, depending on the missing prerequisite. | Permission and GPS availability are separate conditions. Granting access does not turn on the provider. |
+| **Waiting for GPS** | `refresh()` runs on location changes and on a one-second timer. | The timer also catches a fix aging out when no new callback arrives. |
+| **Within GPS accuracy of pin** | `refresh()` leaves the bearing unset when the range is within the accuracy threshold. | A direction is unstable when the estimated position is already close enough that its uncertainty covers the pin. |
+
+For example, when the phone faces 30° true and the pin is at 90° true, the needle points 60° clockwise from the top. Keeping both inputs in the same north reference avoids mixing magnetic heading with true bearing. The readout still shows a numeric bearing when GPS is available and the compass sensor is missing. In the compact layout the dial is removed while waiting for a pin or fix. The wide layout keeps its space so the controls do not jump sideways.
+
 ## Intercom
 
-[RadioActivity.java](app/src/main/java/org/nearbyatlas/RadioActivity.java) owns the Nearby session and the UI for host and discovery, peer roster, text messages, push-to-talk (PTT), and Morse audio. `render()` derives the screen from session state. The activity handles declared orientation, screen size, and keyboard configuration changes to rearrange controls. `onStop()` calls `endSession()`, which stops local audio, clears peers and session data, and stops advertising, discovery, and all endpoints.
+Start with [RadioActivity.java](app/src/main/java/org/nearbyatlas/RadioActivity.java). It owns the screen, a Nearby Connections client, and the active session. The screen has a radio status area, peer roster, push-to-talk controls, and two tool tabs named **Messages** and **Morse**. A tab changes which panel is visible without starting a new Activity. This lets users move between tools while staying connected. `render()` derives labels, enabled states, and status from current session data, so a connection callback and a button press can refresh the same controls through one method.
 
-### Connections and messages
+### Radio controls and peer roster
 
-`begin()` requests missing permissions and starts advertising or discovery with `P2P_CLUSTER`. Each session gets an `ATLAS-XXXX` alias. Discovery callbacks and startup failure listeners check the active session generation before changing the UI. Separate collections track discovered peers, pending requests, and connected endpoints. The host checks a combined capacity of four pending or connected peers. It can accept an open connection or prompt for an optional guest PIN. The guest links to one host.
+| Control | What the user does | Where to read the code |
+| --- | --- | --- |
+| **Host** | Opens the Host Channel dialog. Leave the guest PIN empty for an open channel, or enter a numeric PIN and tap Start Hosting. Cancel closes the dialog. | `configureHost()` saves the trimmed PIN in memory and calls `begin(true)`. |
+| **Find radio** | Starts scanning and shows available radios. Tap **Link** beside a station to request a connection. **Stop search** ends a search. | `begin(false)`, the endpoint discovery callback, and `addAvailablePeers()`. |
+| **Stop hosting** | Stops a host session. With linked peers the user confirms first. | The host click listener, `confirmDisconnect()`, and `endSession()`. |
+| **Disconnect / Leave** | The host can disconnect an individual peer. A linked guest can leave the channel. The confirmation dialog lets the user keep the link. | `peerControl()`, `confirmDisconnect()`, and `removeLink()`. |
+| **More links** | Opens the roster dialog when the summary has additional linked cards. | `renderRoster()`, `showPeerList()`, and `refreshPeerList()`. |
 
-The payload callback accepts data from connected peers. Ordinary text uses UTF-8 byte payloads, with an incoming limit of 8,000 bytes. Internal roster updates use a NUL-prefixed marker followed by JSON and are handled separately from chat. Text history and roster are session data. A successful outgoing transfer adds the local message to the display. Disconnecting cancels streams belonging to that endpoint, and loss of the last link stops transmission.
+**How linking works.** The app advertises or discovers the service `org.nearbyatlas.radio.v1` with Nearby's `P2P_CLUSTER` strategy. Nearby chooses and manages the underlying transport. Each begin attempt publishes a temporary alias such as `ATLAS-XXXX`. The app tracks the endpoint ID separately from its human-readable alias. It also distinguishes a discovered peer in `peers`, an in-flight connection in `pending`, and an accepted link in `connected`. Discovering a device only makes it selectable. A successful connection result enables tools that require a link. The host limits pending plus connected peers to four, while a guest accepts the host it requested and maintains one link.
 
-### Voice and Morse streams
+Both ends need to accept the Nearby connection. An open host accepts automatically. If configured with a PIN, the **host phone** displays a verification dialog for that guest. A match accepts, a mismatch keeps the dialog open, and Reject or Cancel rejects the link. The guest side accepts the requested host. The PIN check is an app-level admission step.
 
-PTT creates a pipe and sends its input as a Nearby stream. A worker records 16 kHz mono PCM16 through `AudioRecord` using the voice communication source and writes chunks of up to 640 bytes into the pipe. Touch release stops momentary transmission. A downward drag beyond 64 dp latches the channel open, and another press releases it. The selected volume key can also start and stop PTT. `stopTransmit()` clears state and closes the output pipe. The worker releases the recorder and only updates controls for the stream it owns.
+Discovery and startup failure listeners capture a session generation. Their callbacks can arrive after a user stops searching or starts again, so they check both the active flag and generation before changing state. On disconnect, the app removes the link and closes that peer's incoming streams. If there are no links left, ongoing transmission stops. The host sends each guest a roster of the other guests to fill out its UI. A name from that roster does not create a direct Nearby connection on the recipient's phone.
 
-Each incoming stream is tracked by payload ID and played through an `AudioTrack` worker. The host can forward incoming audio through a separate pipe to peers other than the sender. Cancellation removes the stream from tracking before closing it. Playback releases the track, relay, and payload when the worker exits.
+**Permissions.** `permissionsGranted()` and `requestPermissions()` keep Nearby and microphone requests separate. Nearby discovery uses precise location before API 31, Bluetooth scan, advertise, and connect from API 31, and also the Nearby Wi-Fi permission from API 33. The successful Nearby result retries Host or Find radio. A granted microphone request reports readiness and waits for a new PTT action. Text and generated Morse use their own paths without recording from the microphone.
 
-Intercom Morse encodes a draft of up to 140 characters and sends generated PCM through the same stream path, with optional repeat. With decoding enabled, a detector processes frames from each incoming stream. A decode generation prevents old results from resurfacing after a speed change, toggle, or clear. Active decoded text is bounded to 140 characters per stream. `MorseHistory` retains up to four completed station entries in memory.
+### Hold to talk and the volume selector
 
-[VolumeLever.java](app/src/main/java/org/nearbyatlas/VolumeLever.java) draws the three-position volume PTT selector on a face scaled from 96 drawing units. The activity handles touches and maps the chosen third to Volume Up, Off, or Volume Down.
+Press and hold **Hold to talk** to send voice to connected peers. Slide down more than 64 dp during transmission to leave the mic open, then tap to close it. The on-screen hint reflects whether transmission is momentary or latched. **VOL UP**, **OFF**, and **VOL DOWN** select which hardware key can start and stop PTT. `VolumeLever` draws a scaled face and lever on a Canvas. The surrounding row handles touch selection and stores it as `pttVolumeKey` in the Activity preferences. Key-down ignores repeat presses, and key-up ends momentary transmission.
+
+`startTransmit()` checks the link and current audio state first. It creates a pipe and sends its input as a Nearby STREAM payload. A worker runs `capture()`, which reads voice with Android `AudioRecord` at 16 kHz, mono, signed PCM16 and writes chunks of up to 640 bytes into the other end. A pipe connects the producer and consumer without building an entire recording in memory. It also gives transmission an explicit close operation. `stopTransmit()` clears the state and closes the writer. The worker releases the recorder and compares its pipe with the current one before posting final UI changes, so an old worker does not reset a replacement stream.
+
+`onPayloadReceived()` checks that the sender is connected and caps active incoming streams. Each incoming stream is keyed by payload ID and played through an `AudioTrack` worker. A host relays audio to its other guests through an additional pipe while also playing it locally. The original sender is excluded to avoid feeding the same stream back. `readPcmFrame()` fills a frame across partial reads. `stopReceiving()` removes the payload from the active map before cancelling and closing it, allowing the worker to stop and release its track and relay. These audio workers perform blocking I/O outside the UI thread.
+
+### Messages tab
+
+**Messages** opens the history and text composer, closes the Morse panel, and clears the unread badge. Opening the panel scrolls to the latest history. Closing it dismisses a focused editor and its keyboard. Incoming messages update history, and when the panel is closed the unread badge increments and Android announces a new message for accessibility. The badge itself opens Messages.
+
+**Send** trims input and requires at least one connected peer. `sendText()` encodes the draft as UTF-8 before checking the 8,000-byte limit. This check uses bytes because encodings for some characters take more than one byte. When sending starts the field clears. The Nearby success listener adds a local “You” entry. If the task fails and the user has left the composer empty, it restores the draft so the user can retry without losing newer text. `appendMessage()` trims old history once it grows large and only follows new entries if the view was already near the bottom. The displayed history is held in the Activity's view and is not stored on disk.
+
+Roster and chat use the same Nearby BYTES payload type. `publishRoster()` prefixes a JSON array with a NUL and `ATLAS_ROSTER_V1:`, and `readRoster()` consumes matching packets before the ordinary text handler. This lets guests update the peer display without showing internal roster data as a chat message. Roster names and voice relay do not imply general chat relay. `sendText()` sends to the current endpoint list.
+
+### Morse tab
+
+| Control | Behavior |
+| --- | --- |
+| **Decode on/off** | Toggles the decoder for incoming Intercom audio. Listening to the audio itself continues with decoding off. |
+| **WPM** | Cycles 10, 12, 15, 20, and 25 words per minute. The initial setting is 15. It determines both the receiver's expected dot duration and the sender's tone timing. |
+| **Repeat icon** | Repeats generated Morse while the current stream is still active. The icon exposes its selected state for accessibility. |
+| **Message to signal** | Accepts a draft of up to 140 characters. `MorseCode.encode()` validates the alphabet and presents an input error for an empty or unsupported draft. |
+| **Transmit / Stop** | Sends generated audio to the linked peers, or stops current Morse transmission. It shares the outgoing pipe slot with voice PTT. |
+| **Clear** | Clears the decode display and its history, and steps the decoder generation forward so results from before Clear cannot repopulate it. |
+
+`transmitMorse()` converts WPM to samples per dot and opens a Nearby stream. The worker in `writeMorse()` generates sample buffers from `MorseActivity.tone()`, serializes them as little-endian PCM16, inserts silence for symbol and word gaps, and adds a trailing word gap. For repeat mode it uses the sample count to estimate when a pass ends and periodically checks whether to continue. The receiving end sees ordinary streamed audio, so the existing playback and host audio relay work without a separate Morse payload type.
+
+On receive, `play()` assembles PCM frames and uses a `MorseDetector` for each stream when decoding is enabled. Speed changes, Decode, and Clear advance `decodeGeneration`. A playback worker checks this generation before publishing decode results and rebuilds the detector when it processes the next frame under the new settings. The readout combines active and completed output. The active buffer keeps the last 140 characters per stream, and `MorseHistory` stores up to four completed station entries in memory. When a decoded stream finishes under the current generation, the final decoded text can also appear in Messages. Standalone Morse listens to the phone microphone, whereas this tab feeds the same detector from Nearby stream bytes.
+
+### Lifecycle and debugging
+
+The manifest declares selected configuration changes for this Activity. `onConfigurationChanged()` updates the current layout and dialog sizing instead of constructing a new session on rotation. `onStop()` calls `endSession()`, which closes audio, stops advertising and discovery, disconnects endpoints, and empties the peer and decode state. Only the volume-key preference survives through the Activity preference store. Follow this ownership boundary when adding a callback that opens a dialog or starts I/O.
+
+For a link that never appears, start at `begin()` and check permission state, discovery events, then `pending` and the connection result. For a linked peer with silence, trace `startTransmit()` through mic start and the stream payload callback before checking playback. For incorrect Morse with audible audio, compare the selected WPM at both ends and check which decode generation produced the readout.
 
 ## Standalone Morse
 
-[MorseActivity.java](app/src/main/java/org/nearbyatlas/MorseActivity.java) owns the Send and Receive tabs. Available speeds are 10, 12, 15, 20, and 25 WPM. The activity migrates older speed indexes to the corresponding WPM value. The volatile `worker` field identifies the current audio operation. Switching tabs or leaving the screen clears that token. Worker loops check their identity, and capture results check the token again before updating the UI.
+[MorseActivity.java](app/src/main/java/org/nearbyatlas/MorseActivity.java) is the independent audio tool opened by the **Morse** tile. Its two tabs share one speed selector and one audio worker. **Receive** analyzes sound reaching the phone microphone. **Send** plays synthesized sound through the phone audio output. Intercom reuses the encoding and detection classes for its own transport.
 
-Receive requests microphone permission and retries on grant. Capture prefers the unprocessed source when supported, otherwise voice recognition, and retries with the microphone source if initialization fails. It assembles complete 10 ms frames of 16 kHz mono PCM16 before calling the detector. The recorder is released in a cleanup block. The decoded readout drops old text as it grows.
+### Navigation, shared speed, and layout
 
-Send encodes up to 240 characters and streams a 700 Hz sine tone with short edges through `AudioTrack`. A dot lasts 1.2 seconds divided by WPM, a dash lasts three dots, and gaps within a character, between characters, and between words last one, three, and seven dots respectively. Small blocking writes let the worker check for cancellation regularly. Repeat runs while the toggle and active worker token remain valid.
+| Control or behavior | What happens in the code and why |
+| --- | --- |
+| **Receive / Send** | The buttons call `select()` to swap panel visibility. Changing tabs calls `stopAudio()`, hides the keyboard if the draft owns focus, clears that focus, and resets the scroll position. This lets users switch tasks without leaving microphone capture or playback running behind the other tab. Switching tabs keeps the draft and decoded text in their existing views. |
+| **Morse speed** | The spinner offers 10, 12, 15, 20, and 25 WPM. Receive uses the selection to estimate mark and silence duration, so it should match the source. Send uses it to set the timing of the generated signal. The spinner is disabled during an audio operation so the visible speed stays consistent with the value captured at startup. |
+| **Responsive panels** | At 560 dp or wider, `addPanels()` places control and readout columns beside each other. Narrow windows stack them in the scroll view. The selected tab has a different visual state and an accessibility state description on API 30 and later. |
 
-[MorseCode.java](app/src/main/java/org/nearbyatlas/MorseCode.java) maps Latin letters, digits, and selected punctuation to an ordered array of dot and dash sequences. Encoding uppercases with `Locale.ROOT`, collapses whitespace between words into a slash token, and rejects unsupported characters. Decoding returns a question mark for an unknown pattern.
+The `morse` preference file stores `speedWpm`. Older data stored a `speedIndex` into a four-item list that did not contain 12 WPM. The activity interprets that index using the old list before saving the numeric WPM. This preserves the user's intended speed after the options change. Android instance state separately restores the draft, decoded text, spinner position, active tab, and repeat setting. Active audio is tied to the old activity instance. The readouts and draft do not form a saved message history.
 
-[MorseDetector.java](app/src/main/java/org/nearbyatlas/MorseDetector.java) examines 160 samples per frame. It measures normalized Goertzel power from 250 to 1,800 Hz in 50 Hz increments. The acoustic mode uses a tracked noise floor and separate start and hold thresholds. A state change needs two consistent frames. Tone length determines dot or dash relative to the selected WPM. Two dot units of silence finish a character and six mark a word boundary. The detector accumulates at most 12 marks per symbol. Intercom explicitly flushes the last letter at the end of playback. Standalone capture relies on the silence thresholds.
+### Receive tab
+
+1. **Start listening** calls `toggleListening()`. If microphone access is missing, Android shows the permission prompt. A grant retries the action if the activity is still in Receive and is not finishing. A denial displays a permission message.
+2. **Capture** runs off the UI thread in `capture(wpm)`. It prefers `UNPROCESSED` when Android advertises it, otherwise uses `VOICE_RECOGNITION`, and retries recorder initialization with `MIC` if needed. Processing intended for speech can alter steady tones, so the first choice requests a less processed input where available. Hardware may still affect the recorded signal.
+3. **Frame assembly** reads mono 16-bit PCM at 16,000 samples per second. A read may return fewer samples than requested, so the loop fills a 160-sample buffer before calling `MorseDetector.accept()`. Complete frames keep each detector timing step equal to 10 ms.
+4. **Decoded text** receives characters through a callback posted to the UI thread. The callback checks the worker token before appending, so a stopped operation cannot overwrite output from a later one. At 4,000 characters or more the next update trims the first 1,000 characters before appending. **Clear** empties the readout without stopping the microphone or resetting the detector.
+5. **Stop listening** clears the worker token. The capture loop exits after it next observes the change, and its cleanup block releases the recorder. Standalone capture relies on trailing silence to finish the last character, so stopping immediately after a mark can leave it unprinted.
+
+### Send tab
+
+| Control | Implementation |
+| --- | --- |
+| **Draft** | The text field limits input to 240 characters. A `TextWatcher` calls `preview()` on each edit. |
+| **Morse code** | The selectable preview displays encoded symbols separated by spaces, with `/` as a word separator. Unsupported input displays the encoder's error instead. |
+| **Play Morse / Stop playback** | Empty or invalid input disables starting. A running operation remains stoppable. On launch the activity encodes the current draft and captures the selected timing before starting the background worker, so edits do not rewrite tones already being generated. |
+| **Repeat playback** | The separate icon toggles a volatile value read by the playback worker. It can be changed while playback is active. The icon exposes the current state to accessibility services on API 30 and later. |
+
+`playback()` precomputes dot and dash samples using the shared 700 Hz `tone()` generator. Its edge envelope softens abrupt transitions. A dot lasts 1.2 seconds divided by WPM, so at 20 WPM it lasts 60 ms or 960 samples. A dash lasts three dots. Gaps within a character, between characters, and between words are one, three, and seven dot units respectively. A slash token triggers the longer gap in the preceding character's branch and emits no tone itself. Repeating adds a seven-unit pause between passes.
+
+The activity streams PCM through `AudioTrack` and requests the built-in speaker if it finds one. The final route remains subject to Android audio routing. The worker checks cancellation between blocking writes of up to 256 samples. On normal completion, it waits until the playback head reaches the total number written before releasing the track, which preserves audio still in the queue.
+
+### Shared encoder and detector
+
+- [MorseCode.java](app/src/main/java/org/nearbyatlas/MorseCode.java) keeps matching arrays of characters and dot/dash patterns. `encode()` uppercases with `Locale.ROOT`, collapses whitespace between words, and reports unsupported characters. `decode()` looks up a completed pattern and emits `?` for an unknown one. Changing table order requires keeping both arrays aligned.
+- [MorseDetector.java](app/src/main/java/org/nearbyatlas/MorseDetector.java) checks energy first, then measures how strongly each frame matches frequencies from 250 to 1,800 Hz in 50 Hz steps with Goertzel power. This permits reception of tones other than the app's own 700 Hz. Normalization compares the peak with total frame energy, so the decision is less sensitive to overall volume alone.
+- Receive uses the detector's acoustic mode. Its dynamic amplitude floor combines an estimate of ambient noise with a fraction of recent tone level. Once a tone starts, a lower score suffices to hold it. This helps the decoder avoid treating brief level changes as separate marks. Intercom uses the simpler fixed-score mode.
+- A transition requires two consecutive frames agreeing on the new state. Marks shorter than 0.4 expected dot units are ignored. A mark below two dot units is a dot, and a longer mark is a dash. The symbol buffer holds at most 12 marks. Two silent dot units finish a character, and six mark a pending space that appears only with the next character. These receive thresholds leave margin before the nominal three- and seven-unit transmit gaps.
+
+### Audio ownership and troubleshooting
+
+`startAudio()` installs a volatile `Thread` reference as the current operation token. `stopAudio()` drops the token and restores the controls. Both capture and playback check it, and `onStop()` stops work when leaving the activity. Checking identity rather than a single running flag prevents a late callback from an older worker from stopping a newer one. Recorder and track cleanup run in their respective worker paths. A worker exception reports **Audio unavailable** if that worker still owns the screen.
+
+When diagnosing a bad decode, follow the path in order. Confirm that the selected WPM matches the sender. Check the logged `ATLAS_MORSE_TEST` audio source selection. A blank readout points to the capture, tone, or letter-boundary stages, while question marks mean the decoder assembled a pattern it could not match to the table. The tone frequency sweep, acoustic gates, and timing are in `MorseDetector`, while speaker routing, capture buffering, and permissions are in `MorseActivity`.
 
 ## Shared UI and resources
 
@@ -112,3 +279,15 @@ Coordinate and camera doubles in preferences are encoded as long bits. Keep pin 
 GPS requires precise location. Nearby requests fine location on Android versions below API 31, Bluetooth permissions from API 31, and the nearby Wi-Fi permission from API 33. Microphone capture uses a separate permission request. After a successful Nearby grant the activity retries the chosen host or discovery action. After a microphone grant Intercom reports readiness and waits for another user action.
 
 UI updates belong on the main thread. The code uses cancellation signals for one-shot GPS, generations for asynchronous search and discovery results, and worker or stream identity for audio. Check the owning lifecycle when adding a callback or resource. Offline tiles require an initial download, and city lookup depends on the device's geocoder. Pins are local to the device. Nearby range and transport depend on the handset and environment. The optional PIN controls admission, and Morse is a signal encoding.
+
+### Tracing a report from the UI to the code
+
+| Report | Follow this path | What to distinguish |
+| --- | --- | --- |
+| A saved pin appears in Maps but the Compass cannot guide to it | Follow `AtlasActivity.addPin()` through the `pins` preference, then `CompassActivity.loadPins()` and `refresh()`. | An empty destination list, a missing precise location grant, a disabled GPS provider, and an expired fix are different states. |
+| Map controls are disabled after switching mode | Follow the asynchronous style load in `AtlasActivity.showMap()`. | Map readiness gives you the MapLibre map object. Style readiness supplies the sources and layers that buttons need. |
+| An old city search reappears after switching tabs | Follow the search generation in `MapAreaPicker` from submission through its completion callback. | A result can be valid data but belong to a superseded request. |
+| Two phones find each other but exchange no audio | Follow connection result, `startTransmit()`, the capture worker, and the receiving payload callback. | Discovery, a connected endpoint, microphone permission, and PCM playback are separate stages. |
+| A Morse character is missed after stopping | Follow the last PCM frame into `MorseDetector` and check how that caller ends the stream. | The detector needs enough quiet frames to finish a letter unless the caller explicitly flushes it. |
+
+When changing screen behavior, start at the click or selection callback and trace which method owns the state change. Then follow the callback or render method that displays the result. For changes that cross screens, such as pin creation and guidance, follow the shared data format and exercise both readers and writers when verifying the change.
