@@ -27,6 +27,7 @@ final class LivePosition implements LocationListener {
     private final LocationManager gps;
     private final Runnable changed;
     private Location fix;
+    private Location lastFix;
     private GeoJsonSource source;
     private double bearing = Double.NaN;
     private boolean registered;
@@ -43,6 +44,9 @@ final class LivePosition implements LocationListener {
             gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this, Looper.getMainLooper());
             registered = true;
         } catch (IllegalArgumentException | SecurityException ignored) {}
+        rememberCached(LocationManager.GPS_PROVIDER);
+        rememberCached(LocationManager.NETWORK_PROVIDER);
+        update();
         changed.run();
     }
 
@@ -50,6 +54,7 @@ final class LivePosition implements LocationListener {
         if (registered) gps.removeUpdates(this);
         registered = false;
         fix = null;
+        lastFix = null;
         update();
     }
 
@@ -62,8 +67,27 @@ final class LivePosition implements LocationListener {
                 ? new Location(fix) : null;
     }
 
+    private void rememberCached(String provider) {
+        try {
+            remember(gps.getLastKnownLocation(provider));
+        } catch (IllegalArgumentException | SecurityException ignored) {}
+    }
+
+    private void remember(Location location) {
+        if (location != null && (lastFix == null
+                || location.getElapsedRealtimeNanos() > lastFix.getElapsedRealtimeNanos())) {
+            lastFix = new Location(location);
+        }
+    }
+
+    Location mapFix() {
+        if (!permitted()) return null;
+        Location live = current();
+        return live != null ? live : lastFix == null ? null : new Location(lastFix);
+    }
+
     double trueBearing(double magnetic) {
-        Location location = current();
+        Location location = mapFix();
         if (location == null) return magnetic;
         GeomagneticField field = new GeomagneticField((float) location.getLatitude(),
                 (float) location.getLongitude(), (float) location.getAltitude(), location.getTime());
@@ -105,7 +129,7 @@ final class LivePosition implements LocationListener {
     void update() {
         if (source == null) return;
         JSONArray features = new JSONArray();
-        Location location = current();
+        Location location = mapFix();
         try {
             if (location != null) {
                 double lat = location.getLatitude(), lon = location.getLongitude();
@@ -140,6 +164,7 @@ final class LivePosition implements LocationListener {
 
     @Override public void onLocationChanged(Location location) {
         fix = new Location(location);
+        remember(location);
         update();
         changed.run();
     }

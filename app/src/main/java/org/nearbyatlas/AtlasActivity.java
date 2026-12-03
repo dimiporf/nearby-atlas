@@ -344,7 +344,8 @@ public final class AtlasActivity extends Activity {
         if (!position.permitted()) {
             gpsStatus.setText("GPS · Precise location permission needed");
         } else if (fix == null) {
-            gpsStatus.setText("GPS · Acquiring position");
+            gpsStatus.setText(position.mapFix() == null
+                    ? "GPS · Acquiring position" : "GPS · Last known position");
         } else if (fix.hasAccuracy()) {
             gpsStatus.setText("GPS · ±" + Math.round(fix.getAccuracy()) + " m");
         } else {
@@ -367,7 +368,7 @@ public final class AtlasActivity extends Activity {
                     android.Manifest.permission.ACCESS_COARSE_LOCATION}, 12);
             return;
         }
-        var fix = position.current();
+        var fix = position.mapFix();
         if (fix != null && map != null) map.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLng(
                 new LatLng(fix.getLatitude(), fix.getLongitude())));
         else Toast.makeText(this, "Waiting for GPS. Check that location is enabled.", Toast.LENGTH_SHORT).show();
